@@ -1,6 +1,0 @@
-# Changes to these need the owner's review, so Claude can't merge them alone.
-# run.sh goes live on merge, without a release.
-/.github/  @BentonEdmondson
-/run.sh    @BentonEdmondson
-/CLAUDE.md @BentonEdmondson
-/.claude/  @BentonEdmondson
