@@ -1,6 +1,6 @@
 #!/bin/sh
 # The app.
-VERSION="v0.3.0"
+VERSION="v0.4.0"
 
 # Colors only on a capable terminal. NO_COLOR turns them off, CLICOLOR_FORCE on.
 tty=''
@@ -49,6 +49,7 @@ draw() {
     item "$yellow" 2 'Show version'
     item "$magenta" 3 'Games'
     item "$cyan" 4 'Hacker News'
+    item "$green" 5 'Old OS translator'
     item "$red" q 'Quit'
     footer
 }
@@ -620,6 +621,291 @@ hn_menu() {
     done
 }
 
+# old_translate <Linux command line>: how older systems would have said it.
+old_translate() {
+    HELLO_CMD=$1 LC_ALL=C awk -v bold="$bold" -v dim="$dim" -v yellow="$yellow" -v cyan="$cyan" -v reset="$reset" '
+# row <command> <AIX> <Solaris> <HP-UX> <MS-DOS> <Windows XP> <OpenVMS> <CP/M>
+# "-" means there was nothing like it. In a template, @1 and @2 are the first and
+# second name typed, @+ all from the second, @* all of them, @e one line for
+# each, @s and @d one line per source and the destination, @p a quoted search
+# pattern, @n a file name pattern, and @0 everything as typed.
+function row(key, a, s, h, d, w, v, c) {
+    t[key, 1] = a; t[key, 2] = s; t[key, 3] = h; t[key, 4] = d
+    t[key, 5] = w; t[key, 6] = v; t[key, 7] = c
+}
+function unix(key, u, d, w, v, c) { row(key, u, u, u, d, w, v, c) }
+
+function book() {
+    unix("ls", "ls @*", "DIR @*", "DIR @*", "DIRECTORY @*", "DIR @*")
+    unix("ls -a", "ls -a @*", "DIR /A @*", "DIR /A @*", "DIRECTORY @*", "STAT *.*")
+    row("ls -l", "ls -l @*", "ls -l @*", "ll @*", "DIR @*", "DIR @*", "DIRECTORY/SIZE/DATE/PROTECTION @*", "STAT *.*")
+    row("ls -al", "ls -al @*", "ls -al @*", "ll -a @*", "DIR /A @*", "DIR /A @*", "DIRECTORY/SIZE/DATE/PROTECTION @*", "STAT *.*")
+    unix("ls -R", "ls -R @*", "DIR /S @*", "DIR /S @*", "DIRECTORY [...]", "-")
+    unix("cd", "cd @*", "CD @*", "CD @*", "SET DEFAULT @1", "-")
+    unix("pwd", "pwd", "CD", "CD", "SHOW DEFAULT", "-")
+    unix("cp", "cp @*", "COPY @s @d", "COPY @s @d", "COPY @s @d", "PIP @d=@s")
+    unix("cp -r", "cp -r @*", "XCOPY @s @d /S /E", "XCOPY @s @d /E /I", "BACKUP [.@s...] [.@d...]", "-")
+    unix("mv", "mv @*", "MOVE @s @d", "MOVE @s @d", "RENAME @s @d", "REN @d=@s")
+    unix("rm", "rm @*", "DEL @e", "DEL @e", "DELETE @e;*", "ERA @e")
+    unix("rm -r", "rm -r @*", "DELTREE @e", "RMDIR /S @e", "DELETE [.@e...]*.*;*", "-")
+    unix("mkdir", "mkdir @*", "MD @e", "MKDIR @e", "CREATE/DIRECTORY [.@e]", "-")
+    unix("rmdir", "rmdir @*", "RD @e", "RMDIR @e", "DELETE @e.DIR;1", "-")
+    unix("touch", "touch @*", "COPY /B @e+,,", "COPY /B @e+,,", "APPEND/NEW_VERSION NL: @e", "SAVE 0 @e")
+    unix("cat", "cat @*", "TYPE @e", "TYPE @e", "TYPE @e", "TYPE @e")
+    unix("more", "more @*", "MORE < @e", "MORE @e", "TYPE/PAGE @e", "TYPE @e  (Ctrl-S pauses)")
+    unix("head", "head @*", "-", "-", "-", "-")
+    unix("tail", "tail @*", "-", "-", "TYPE/TAIL @e", "-")
+    unix("tail -f", "tail -f @*", "-", "-", "TYPE/TAIL/CONTINUOUS @e", "-")
+    unix("grep", "grep @*", "FIND @p @+", "FINDSTR /C:@p @+", "SEARCH @+ @p", "-")
+    unix("grep -i", "grep -i @*", "FIND /I @p @+", "FINDSTR /I /C:@p @+", "SEARCH @+ @p", "-")
+    unix("grep -r", "find @2 -type f | xargs grep @1", "-", "FINDSTR /S /C:@p @2\\*", "SEARCH [...]*.* @p", "-")
+    unix("grep -ir", "find @2 -type f | xargs grep -i @1", "-", "FINDSTR /S /I /C:@p @2\\*", "SEARCH [...]*.* @p", "-")
+    unix("find", "find @0", "DIR @n /S /B", "DIR @n /S /B", "DIRECTORY [...]@n", "-")
+    unix("wc", "wc @*", "FIND /V /C \"\" @e  (lines only)", "FIND /V /C \"\" @e  (lines only)", "-", "-")
+    unix("sort", "sort @*", "SORT < @1", "SORT @1", "SORT @1 SYS$OUTPUT", "-")
+    unix("diff", "diff @*", "FC @1 @2", "FC @1 @2", "DIFFERENCES @1 @2", "-")
+    unix("echo", "echo @*", "ECHO @*", "ECHO @*", "WRITE SYS$OUTPUT \"@*\"", "-")
+    unix("clear", "clear", "CLS", "CLS", "-", "-")
+    unix("man", "man @*", "HELP @*", "HELP @*", "HELP @*", "-")
+    unix("history", "fc -l", "DOSKEY /HISTORY", "DOSKEY /HISTORY", "RECALL/ALL", "-")
+    unix("env", "env", "SET", "SET", "SHOW SYMBOL *", "-")
+    unix("date", "date", "DATE  (and TIME)", "DATE /T  (and TIME /T)", "SHOW TIME", "-")
+    unix("chmod", "chmod @*", "ATTRIB +R @+  (read-only is all)", "ATTRIB +R @+  (read-only flag)", "SET PROTECTION=(O:RWED,G:RE,W) @+  (adjust to suit)", "STAT @+ $R/O  (read-only is all)")
+    unix("chmod +w", "chmod @*", "ATTRIB -R @+", "ATTRIB -R @+", "SET PROTECTION=(O:RWED) @+", "STAT @+ $R/W")
+    unix("chmod =w", "chmod @*", "ATTRIB -R @+", "ATTRIB -R @+", "SET PROTECTION=@v @+", "STAT @+ $R/W")
+    unix("chmod =r", "chmod @*", "ATTRIB +R @+", "ATTRIB +R @+", "SET PROTECTION=@v @+", "STAT @+ $R/O")
+    unix("chmod +x", "chmod @*", "Name it .BAT, .COM or .EXE", "Name it .BAT, .CMD or .EXE", "SET PROTECTION=(O:RWED) @+", "Name it .COM")
+    unix("ps", "ps", "MEM /C", "TASKLIST", "SHOW PROCESS", "-")
+    unix("ps all", "ps -ef", "MEM /C", "TASKLIST /V", "SHOW SYSTEM", "-")
+    row("top", "topas", "prstat", "top", "-", "TASKMGR", "MONITOR PROCESSES/TOPCPU", "-")
+    unix("kill", "kill @*", "-", "TASKKILL /PID @e", "STOP/IDENTIFICATION=@e", "-")
+    unix("kill -9", "kill -9 @*", "-", "TASKKILL /F /PID @e", "STOP/IDENTIFICATION=@e", "-")
+    row("df", "df -k", "df -k", "bdf", "CHKDSK", "CHKDSK", "SHOW DEVICE D", "STAT")
+    row("df -h", "df -g", "df -k", "bdf", "CHKDSK", "CHKDSK", "SHOW DEVICE D", "STAT")
+    unix("du", "du -k @*", "DIR /S @*", "DIR /S @*", "DIRECTORY/SIZE/TOTAL [...]", "STAT *.*")
+    unix("du -s", "du -sk @*", "DIR /S @*", "DIR /S @*", "DIRECTORY/SIZE/GRAND_TOTAL [...]", "STAT *.*")
+    row("free", "svmon -G", "vmstat", "swapinfo -tm", "MEM", "SYSTEMINFO", "SHOW MEMORY", "-")
+    row("uname", "uname", "uname", "uname", "VER", "VER", "WRITE SYS$OUTPUT F$GETSYI(\"VERSION\")", "-")
+    row("uname -a", "oslevel", "uname -a", "uname -a", "VER", "VER", "WRITE SYS$OUTPUT F$GETSYI(\"VERSION\")", "-")
+    row("whoami", "whoami", "who am i", "whoami", "-", "ECHO %USERNAME%", "WRITE SYS$OUTPUT F$GETJPI(\"\",\"USERNAME\")", "-")
+    unix("who", "who", "-", "QUERY USER", "SHOW USERS", "-")
+    row("ifconfig", "ifconfig -a", "ifconfig -a", "lanscan, then ifconfig lan0", "-", "IPCONFIG", "TCPIP SHOW INTERFACE", "-")
+    row("ping", "ping @*", "ping -s @*", "ping @*", "-", "PING @*", "TCPIP PING @*", "-")
+    unix("netstat", "netstat -an", "-", "NETSTAT -AN", "TCPIP SHOW DEVICE", "-")
+    unix("traceroute", "traceroute @*", "-", "TRACERT @*", "TCPIP TRACEROUTE @*", "-")
+    row("shutdown", "shutdown -F", "shutdown -y -i5 -g0", "shutdown -h -y 0", "Flip the power switch", "SHUTDOWN -S -T 0", "@SYS$SYSTEM:SHUTDOWN", "Flip the power switch")
+    row("reboot", "shutdown -Fr", "shutdown -y -i6 -g0", "shutdown -r -y 0", "Press Ctrl+Alt+Del", "SHUTDOWN -R -T 0", "@SYS$SYSTEM:SHUTDOWN", "Press the reset button")
+    unix("tar x", "tar xf @1 @+", "-", "-", "-", "-")
+    unix("tar xz", "gzip -dc @1 | tar xf - @+", "-", "-", "-", "-")
+    unix("tar c", "tar cf @1 @+", "-", "-", "-", "-")
+    unix("tar cz", "tar cf - @+ | gzip > @1", "-", "-", "-", "-")
+
+    # Options that change the answer, and options the answer already covers.
+    vary["ls"] = "alR"; vary["cp"] = "r"; vary["rm"] = "r"; vary["grep"] = "ir"
+    vary["tail"] = "f"; vary["kill"] = "9"; vary["df"] = "h"; vary["du"] = "s"
+    vary["uname"] = "a"
+    same["du"] = "hk"; same["df"] = "k"; same["netstat"] = "an"; same["ifconfig"] = "a"
+    same["cp"] = "R"; same["rm"] = "R"
+
+    # Names shown when none were typed.
+    def["cd"] = "DIR"; def["cp"] = "FILE NEWFILE"; def["mv"] = "OLD NEW"
+    def["rm"] = def["cat"] = def["more"] = def["head"] = def["tail"] = "FILE"
+    def["touch"] = def["wc"] = def["sort"] = "FILE"
+    def["mkdir"] = def["rmdir"] = "DIR"; def["grep"] = "TEXT FILE"
+    def["diff"] = "FILE1 FILE2"; def["chmod"] = "MODE FILE"; def["kill"] = "PID"
+    def["ping"] = def["traceroute"] = "HOST"; def["tar"] = "archive.tar FILES"
+}
+
+# Splits a command line into word[1..], keeping quoted text together.
+function split_words(s,    n) {
+    while (1) {
+        sub(/^ +/, "", s)
+        if (s == "" || !match(s, /^([^ "\047]|"[^"]*"|\047[^\047]*\047|["\047])+/)) return n
+        word[++n] = substr(s, 1, RLENGTH)
+        s = substr(s, RLENGTH + 1)
+    }
+}
+
+function unquote(s) {
+    if (s ~ /^".*"$/ || s ~ /^\047.*\047$/) return substr(s, 2, length(s) - 2)
+    return s
+}
+
+# The i-th name typed, or a stand-in.
+function arg(i) { return i <= nop ? op[i] : dflt[i] }
+
+function join(i,    out) {
+    if (i > nop) return i == 1 ? alld : dflt[i]
+    for (out = op[i++]; i <= nop; i++) out = out " " op[i]
+    return out
+}
+
+# Fills in a template. i says which name @e and @s stand for.
+function fill(s, i,    out, c, v) {
+    while (match(s, /@[0-9*+esdpnv]/)) {
+        out = out substr(s, 1, RSTART - 1)
+        c = substr(s, RSTART + 1, 1)
+        s = substr(s, RSTART + RLENGTH)
+        if (c == "0") v = typed
+        else if (c == "*") v = join(1)
+        else if (c == "+") v = join(2)
+        else if (c == "e" || c == "s") v = arg(i)
+        else if (c == "d") v = nop > 1 ? op[nop] : dflt[2]
+        else if (c == "p") v = "\"" unquote(arg(1)) "\""
+        else if (c == "n") v = pattern
+        else if (c == "v") v = protection
+        else v = arg(c + 0)
+        out = out v
+    }
+    out = out s
+    sub(/ +$/, "", out)
+    return out
+}
+
+function skip(option) { skipped = skipped " " option }
+
+# Sorts the words after the command into names (op) and options (has).
+function options(    i, j, w, c, known) {
+    known = vary[cmd] same[cmd]
+    for (i = first + 1; i <= nwords; i++) {
+        w = word[i]
+        if (cmd == "ps" && w ~ /^(aux|ax|-ef|-e|-A)$/) key = "ps all"
+        else if (cmd == "kill" && w ~ /^-(9|KILL|SIGKILL)$/) has["9"] = 1
+        else if (cmd ~ /^(head|tail|ping)$/ && w ~ /^-[nci]$/ && i < nwords) skip(w " " word[++i])
+        else if (cmd == "find" && w == "-name" && i < nwords) pattern = unquote(word[++i])
+        else if (cmd == "find" && w ~ /^-./) skip(w)
+        else if (w ~ /^--|^-[0-9]+$/ || (cmd == "chmod" && w ~ /^-[Rvfc]+$/)) skip(w)
+        else if (cmd != "chmod" && w ~ /^-./) {
+            for (j = 2; j <= length(w); j++) {
+                c = substr(w, j, 1)
+                if (index(known, c)) has[c] = 1; else skip("-" c)
+            }
+        } else op[++nop] = w
+    }
+    if (has["R"] && (cmd == "cp" || cmd == "rm")) has["r"] = 1
+}
+
+# tar takes its options with or without a dash.
+function tar_key(    mode, i, c) {
+    mode = word[first + 1]
+    sub(/^-/, "", mode)
+    if (!index(mode, "f") || mode !~ /[xc]/) return ""
+    for (i = 1; i <= length(mode); i++) {
+        c = substr(mode, i, 1)
+        if (c !~ /[xcfz]/) skip("-" c)
+    }
+    for (i = first + 2; i <= nwords; i++) op[++nop] = word[i]
+    return "tar " (index(mode, "x") ? "x" : "c") (index(mode, "z") ? "z" : "")
+}
+
+function note(s) { print dim s reset }
+
+# An octal mode such as 750 as OpenVMS protection, (O:RWED,G:RE,W).
+function vms(mode,    i, n, p, out) {
+    for (i = 1; i <= 3; i++) {
+        n = substr(mode, i, 1) + 0
+        p = (n >= 4 ? "R" : "") (int(n / 2) % 2 ? "W" : "") (n % 2 ? "E" : "") (int(n / 2) % 2 ? "D" : "")
+        out = out (i > 1 ? "," : "") substr("OGW", i, 1) (p == "" ? "" : ":" p)
+    }
+    return "(" out ")"
+}
+
+BEGIN {
+    book()
+    line = ENVIRON["HELLO_CMD"]
+    gsub(/[\001-\037\177]/, " ", line)
+    bare = line
+    gsub(/"[^"]*"|\047[^\047]*\047/, "", bare)
+    if (bare ~ /[|;&<>`]|[$][(]/) {
+        print "One command at a time, without pipes or redirects."
+        exit
+    }
+    nwords = split_words(line)
+    first = 1
+    if (word[1] == "sudo" && nwords > 1) { first = 2; sudo = 1 }
+    cmd = word[first]
+    sub(/.*\//, "", cmd)
+    if (cmd == "less") cmd = "more"
+    if (cmd == "ll") { cmd = "ls"; has["l"] = 1 }
+    if (cmd == "ip" && word[first + 1] ~ /^(a|addr|address)$/) { cmd = "ifconfig"; first++ }
+
+    if (cmd == "tar") key = tar_key()
+    else {
+        options()
+        if (key == "") {
+            # Drop options from the end until the book has an entry.
+            letters = ""
+            for (i = 1; i <= length(vary[cmd]); i++)
+                if (has[substr(vary[cmd], i, 1)]) letters = letters substr(vary[cmd], i, 1)
+            while (letters != "" && !((cmd " -" letters, 1) in t)) {
+                skip("-" substr(letters, length(letters)))
+                letters = substr(letters, 1, length(letters) - 1)
+            }
+            key = cmd (letters == "" ? "" : " -" letters)
+        }
+        # DOS and CP/M had no execute bit, only a read-only flag.
+        if (cmd == "chmod" && op[1] ~ /^[ugoa]*[+][rwX]*x/) key = "chmod +x"
+        else if (cmd == "chmod" && op[1] ~ /^[ugoa]*[+]w$/) key = "chmod +w"
+        else if (cmd == "chmod" && op[1] ~ /^0?[0-7][0-7][0-7]$/) {
+            protection = vms(substr(op[1], length(op[1]) - 2))
+            key = int(substr(op[1], length(op[1]) - 2, 1) / 2) % 2 ? "chmod =w" : "chmod =r"
+        }
+    }
+    if (!((key, 1) in t)) {
+        print "Not in the book: " line
+        note("Try: ls cp mv rm cat grep find ps kill top df du free")
+        note("     tar ping chmod uname man, and other everyday ones")
+        exit
+    }
+
+    alld = def[cmd]
+    split(def[cmd], dflt, " ")
+    if (cmd == "grep" && has["r"]) dflt[2] = "."
+    if (cmd == "find") {
+        for (i = first + 1; i <= nwords; i++) typed = typed (typed == "" ? "" : " ") word[i]
+        if (typed == "") typed = "."
+        if (pattern == "") pattern = "*.*"
+    }
+
+    split("AIX,Solaris,HP-UX,MS-DOS,Windows XP,OpenVMS,CP/M", os, ",")
+    print ""
+    for (o = 1; o <= 7; o++) {
+        tpl = t[key, o]
+        count = 1
+        if (index(tpl, "@e") && nop > 1) count = nop
+        if (index(tpl, "@s") && nop > 2) count = nop - 1
+        for (i = 1; i <= count; i++) {
+            text = tpl == "-" ? dim "(nothing like it)" reset : bold fill(tpl, i) reset
+            printf "  %s%-12s%s%s\n", yellow, i == 1 ? os[o] : "", reset, text
+        }
+    }
+    print ""
+    if (sudo) note("None of these had sudo: log in as root or an administrator.")
+    if (skipped != "") note("Options not translated:" skipped)
+    for (i = 1; i <= nop; i++)
+        if (op[i] ~ /\/|^[.][.]/) { note("Paths are shown as typed; each system wrote them its own way."); break }
+}
+'
+}
+
+old_menu() {
+    message=''
+    [ -n "$tty" ] && printf '\033[H\033[2J'
+    printf '%s\n' "$bold${magenta}Old OS translator$reset"
+    printf '%s\n' 'Type a Linux command to see it on older systems.'
+    while :; do
+        echo
+        printf '%s\n' "${dim}for example: ls -la, or b to go back$reset"
+        prompt '$'
+        read -r line || exit 0
+        case "$line" in
+            '') ;;
+            b|B|q|Q) return ;;
+            *) old_translate "$line" ;;
+        esac
+    done
+}
+
 message=''
 while :; do
     echo
@@ -635,6 +921,7 @@ while :; do
         2) message="${yellow}You are running hello $VERSION$reset" ;;
         3) games_menu ;;
         4) hn_menu ;;
+        5) old_menu ;;
         q|Q) printf '%s\n' "${dim}Bye!$reset"; exit 0 ;;
         *) message="${red}Unknown choice: $choice$reset" ;;
     esac
