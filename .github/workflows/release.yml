@@ -1,0 +1,53 @@
+# Every push to main: test, then release if there is a feat/fix commit since the last tag.
+#   fix: ... -> patch    feat: ... -> minor    feat!: ... -> major    anything else -> no release
+name: Release
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # This job can write to the repo, so it must not execute code from the repo.
+      - name: Build and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          last=$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)
+          subjects=$(git log --format=%s ${last:+"$last..HEAD"})
+          IFS=. read -r major minor patch <<< "${last#v}"
+          if [ -z "$last" ]; then
+            next=v0.1.0
+          elif grep -Eq '^[a-z]+(\([^)]*\))?!:' <<< "$subjects"; then
+            next=v$((major + 1)).0.0
+          elif grep -Eq '^feat(\([^)]*\))?:' <<< "$subjects"; then
+            next=v$major.$((minor + 1)).0
+          elif grep -Eq '^(fix|perf)(\([^)]*\))?:' <<< "$subjects"; then
+            next=v$major.$minor.$((patch + 1))
+          else
+            echo "Nothing to release since $last"
+            exit 0
+          fi
+          mkdir dist
+          sed "s/^VERSION=\"dev\"\$/VERSION=\"$next\"/" hello.sh > dist/hello.sh
+          grep -qx "VERSION=\"$next\"" dist/hello.sh
+          gh release create "$next" dist/hello.sh --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$next" --generate-notes
