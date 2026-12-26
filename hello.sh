@@ -1,6 +1,6 @@
 #!/bin/sh
 # The app.
-VERSION="v0.2.0"
+VERSION="v0.3.0"
 
 # Colors only on a capable terminal. NO_COLOR turns them off, CLICOLOR_FORCE on.
 tty=''
@@ -48,6 +48,7 @@ draw() {
     item "$green" 1 'Say hello'
     item "$yellow" 2 'Show version'
     item "$magenta" 3 'Games'
+    item "$cyan" 4 'Hacker News'
     item "$red" q 'Quit'
     footer
 }
@@ -90,7 +91,13 @@ restore() {
     stty_saved=''
     printf '\033[?25h'
 }
-trap restore EXIT
+# Where Hacker News downloads go while they are being read.
+hn_dir=''
+cleanup() {
+    restore
+    [ -z "$hn_dir" ] || rm -rf "$hn_dir"
+}
+trap cleanup EXIT
 trap 'exit 130' HUP INT TERM
 
 # play <snake|invaders|breakout|catcher|tunnel>
@@ -388,6 +395,231 @@ function tunnel_draw(    x, y) {
     message=''
 }
 
+# Hacker News, from its official API. HELLO_HN_API points the tests elsewhere.
+hn_api=${HELLO_HN_API:-https://hacker-news.firebaseio.com/v0}
+
+# hn_get <name> <API path>: downloads to $hn_dir/<name>.
+hn_get() {
+    curl -fsS --max-time 10 -o "$hn_dir/$1" "$hn_api/$2" 2>/dev/null
+}
+
+# hn_parse <kids|story|comment> <file>
+# Reads one item from the API. kids lists its comment ids, best first. story and
+# comment print it as text, with anything that could control the terminal removed.
+hn_parse() {
+    [ -f "$2" ] || return 0
+    LC_ALL=C awk -v mode="$1" -v bold="$bold" -v dim="$dim" -v yellow="$yellow" -v reset="$reset" '
+{ json = json $0 " " }
+
+END {
+    parse()
+    if (mode == "kids") {
+        n = split(value["kids"], ids, /[^0-9]+/)
+        for (i = 1; i <= n; i++) if (ids[i] != "") print ids[i]
+    } else if (("deleted" in value) || ("dead" in value)) {
+        exit
+    } else if (mode == "story" && ("title" in value)) {
+        print bold clean(entities(value["title"])) reset
+        print dim number("score") " points by " clean(value["by"]) ", " number("descendants") " comments" reset
+        if ("url" in value) print dim clean(value["url"]) reset
+    } else if (mode == "comment" && ("text" in value)) {
+        print yellow clean(value["by"]) reset
+        body(value["text"])
+    }
+}
+
+# Fills value[key] from a flat JSON object. Arrays are kept as their source text.
+function parse(    key, c) {
+    while (match(json, /"/)) {
+        json = substr(json, RSTART + 1)
+        key = string()
+        sub(/^[ \t]*:[ \t]*/, "", json)
+        c = substr(json, 1, 1)
+        if (c == "\"") {
+            json = substr(json, 2)
+            value[key] = string()
+        } else if (c == "[") {
+            match(json, /^\[[^]]*\]/)
+            value[key] = substr(json, 1, RLENGTH)
+            json = substr(json, RLENGTH + 1)
+        } else {
+            match(json, /^[^,}]*/)
+            value[key] = substr(json, 1, RLENGTH)
+            json = substr(json, RLENGTH + 1)
+        }
+    }
+}
+
+# Takes the rest of a JSON string off the front of json and decodes it.
+function string(    out, c, code, low) {
+    while (match(json, /["\\]/)) {
+        out = out substr(json, 1, RSTART - 1)
+        c = substr(json, RSTART, 1)
+        json = substr(json, RSTART + 1)
+        if (c == "\"") return out
+        c = substr(json, 1, 1)
+        json = substr(json, 2)
+        if (c == "u") {
+            code = hex(substr(json, 1, 4))
+            json = substr(json, 5)
+            if (code >= 55296 && code < 56320 && substr(json, 1, 2) == "\\u") {
+                low = hex(substr(json, 3, 4))
+                json = substr(json, 7)
+                code = 65536 + (code - 55296) * 1024 + low - 56320
+            }
+            out = out utf8(code)
+        } else if (c == "n" || c == "t" || c == "r" || c == "b" || c == "f") out = out " "
+        else out = out c
+    }
+    return out
+}
+
+function hex(s,    i, n) {
+    s = tolower(s)
+    for (i = 1; i <= length(s); i++) n = n * 16 + index("0123456789abcdef", substr(s, i, 1)) - 1
+    return n
+}
+
+# Control characters become spaces.
+function utf8(c) {
+    if (c < 32 || (c >= 127 && c < 160)) return " "
+    if (c < 128) return sprintf("%c", c)
+    if (c < 2048) return sprintf("%c%c", 192 + int(c / 64), 128 + c % 64)
+    if (c < 65536) return sprintf("%c%c%c", 224 + int(c / 4096), 128 + int(c / 64) % 64, 128 + c % 64)
+    return sprintf("%c%c%c%c", 240 + int(c / 262144), 128 + int(c / 4096) % 64, 128 + int(c / 64) % 64, 128 + c % 64)
+}
+
+# Decodes HTML entities.
+function entities(s,    out, e) {
+    while (match(s, /&(#[0-9]+|#x[0-9a-fA-F]+|amp|lt|gt|quot|apos);/)) {
+        out = out substr(s, 1, RSTART - 1)
+        e = substr(s, RSTART + 1, RLENGTH - 2)
+        s = substr(s, RSTART + RLENGTH)
+        if (e == "amp") out = out "&"
+        else if (e == "lt") out = out "<"
+        else if (e == "gt") out = out ">"
+        else if (e == "quot") out = out "\""
+        else if (e == "apos") out = out sprintf("%c", 39)
+        else if (substr(e, 2, 1) == "x") out = out utf8(hex(substr(e, 3)))
+        else out = out utf8(substr(e, 2) + 0)
+    }
+    return out s
+}
+
+function clean(s) {
+    gsub(/[\001-\037\177]/, " ", s)
+    gsub(/\302[\200-\237]/, " ", s)
+    return s
+}
+
+function number(key) {
+    return value[key] + 0
+}
+
+# Prints comment HTML as wrapped plain text, cut off after 8 lines.
+function body(html,    paragraphs, words, np, nw, p, w, line, lines) {
+    gsub(/<p>/, "\n", html)
+    gsub(/<[^>]*>/, "", html)
+    np = split(html, paragraphs, "\n")
+    for (p = 1; p <= np; p++) {
+        nw = split(clean(entities(paragraphs[p])), words, " ")
+        line = ""
+        for (w = 1; w <= nw; w++) {
+            if (line != "" && length(line) + length(words[w]) >= 72) {
+                if (++lines > 8) { print "  " dim "[...]" reset; return }
+                print "  " line
+                line = ""
+            }
+            line = line (line == "" ? "" : " ") words[w]
+        }
+        if (line != "") {
+            if (++lines > 8) { print "  " dim "[...]" reset; return }
+            print "  " line
+        }
+    }
+}
+' "$2"
+}
+
+# Downloads the top 5 posts and the first comments of each, all at once per step.
+hn_load() {
+    printf '%s\n' "${dim}Loading Hacker News...$reset"
+    [ -z "$hn_dir" ] || rm -rf "$hn_dir"
+    hn_dir=$(mktemp -d) || return 1
+    hn_get top topstories.json || return 1
+    hn_ids=$(tr -cs '0-9' '\n' <"$hn_dir/top" | grep . | head -n 5)
+    [ -n "$hn_ids" ] || return 1
+    for id in $hn_ids; do
+        hn_get "$id" "item/$id.json" &
+    done
+    wait
+    # A few spares, since deleted comments are skipped.
+    for id in $hn_ids; do
+        for kid in $(hn_parse kids "$hn_dir/$id" | head -n 10); do
+            hn_get "$kid" "item/$kid.json" &
+        done
+    done
+    wait
+}
+
+# hn_post <id>: one post and its top 5 comments.
+hn_post() {
+    echo
+    hn_parse story "$hn_dir/$1"
+    printf '%s\n' "${dim}https://news.ycombinator.com/item?id=$1$reset"
+    shown=0
+    for kid in $(hn_parse kids "$hn_dir/$1" | head -n 10); do
+        text=$(hn_parse comment "$hn_dir/$kid")
+        [ -n "$text" ] || continue
+        printf '\n%s\n' "$text"
+        shown=$((shown + 1))
+        [ "$shown" -lt 5 ] || break
+    done
+    [ "$shown" -gt 0 ] || printf '\n%s\n' 'No comments yet.'
+}
+
+# The top 5 posts.
+hn_list() {
+    [ -n "$tty" ] && printf '\033[H\033[2J'
+    printf '%s\n' "$bold${magenta}Top posts on Hacker News$reset"
+    n=0
+    for id in $hn_ids; do
+        n=$((n + 1))
+        story=$(hn_parse story "$hn_dir/$id")
+        printf '\n%s %s\n' "$bold$green$n$reset" "${story:-Could not load this post.}"
+    done
+    echo
+}
+
+hn_menu() {
+    message=''
+    hn_load || { message="${red}Could not load Hacker News.$reset"; return; }
+    hn_list
+    while :; do
+        printf '%s\n' "${dim}1-5 read comments, r reload, l list, b back$reset"
+        prompt '❯'
+        read -r choice || exit 0
+        case "$choice" in
+            [1-5])
+                # shellcheck disable=SC2086 # one word per id
+                set -- $hn_ids
+                if [ "$choice" -le $# ]; then
+                    shift $((choice - 1))
+                    hn_post "$1"
+                    echo
+                fi
+                ;;
+            r|R)
+                hn_load || { message="${red}Could not load Hacker News.$reset"; return; }
+                hn_list
+                ;;
+            l|L) hn_list ;;
+            b|B|q|Q) return ;;
+            *) printf '%s\n' "${red}Unknown choice: $choice$reset" ;;
+        esac
+    done
+}
+
 message=''
 while :; do
     echo
@@ -402,6 +634,7 @@ while :; do
             ;;
         2) message="${yellow}You are running hello $VERSION$reset" ;;
         3) games_menu ;;
+        4) hn_menu ;;
         q|Q) printf '%s\n' "${dim}Bye!$reset"; exit 0 ;;
         *) message="${red}Unknown choice: $choice$reset" ;;
     esac

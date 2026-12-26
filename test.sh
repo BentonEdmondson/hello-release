@@ -53,6 +53,54 @@ expect "3\n5\n$(ticks 20 a)\nq\n" 'Game over!'
 unset HELLO_TEST
 expect '3\n1\nb\nq\n' 'Games need a terminal.'
 
+# Hacker News, read from fixture files instead of the network.
+api=$(mktemp -d)
+trap 'rm -rf "$api"' EXIT
+mkdir "$api/item"
+export HELLO_HN_API="file://$api"
+
+expect '4\nq\n' 'Could not load Hacker News.'
+
+echo '[11,12,13,14,15,16]' >"$api/topstories.json"
+cat >"$api/item/11.json" <<'EOF'
+{"by":"ann","descendants":8,"id":11,"kids":[101,102,103,104,105,106,107],"score":42,"title":"First \"quoted\" post","url":"https://example.com/a?b=1&c=2"}
+EOF
+for id in 12 13 14 15 16; do
+    echo "{\"by\":\"bo\",\"id\":$id,\"score\":1,\"title\":\"Post number $id\"}" >"$api/item/$id.json"
+done
+cat >"$api/item/101.json" <<'EOF'
+{"by":"cy","id":101,"text":"It&#x27;s &gt; that &amp;lt; <a href=\"https:&#x2F;&#x2F;x.test\">link<\/a><p>Caf\u00e9 \ud83d\ude00"}
+EOF
+echo '{"deleted":true,"id":102}' >"$api/item/102.json"
+echo '{"by":"evil","id":103,"text":"a\u001b]0;x\u0007b&#27;[2Jc\u009bd"}' >"$api/item/103.json"
+for id in 104 105 106 107; do
+    echo "{\"by\":\"dee\",\"id\":$id,\"text\":\"Comment $id\"}" >"$api/item/$id.json"
+done
+
+expect '4\nb\nq\n' 'First "quoted" post'
+expect '4\nb\nq\n' '42 points by ann, 8 comments'
+expect '4\nb\nq\n' 'https://example.com/a?b=1&c=2'
+expect '4\nb\nq\n' 'Post number 15'
+expect '4\n1\nb\nq\n' "It's > that &lt; link"
+expect '4\n1\nb\nq\n' 'Café 😀'
+expect '4\n1\nb\nq\n' 'a ]0;x b [2Jc d'
+expect '4\n1\nb\nq\n' 'Comment 106'
+expect '4\n2\nb\nq\n' 'No comments yet.'
+expect '4\nr\nl\nb\nq\n' 'Bye!'
+
+# absent <input> <text that must not appear in the output>
+absent() {
+    # shellcheck disable=SC2059 # the input contains \n escapes
+    case "$(printf "$1" | sh hello.sh)" in
+        *"$2"*) echo "FAIL: did not expect '$2'"; exit 1 ;;
+        *) echo "ok: no $2" ;;
+    esac
+}
+absent '4\nb\nq\n' 'Post number 16'
+absent '4\n1\nb\nq\n' 'Comment 107'
+absent '4\n1\nb\nq\n' "$(printf '\033')"
+unset HELLO_HN_API
+
 # color <yes|no> <env assignment>...
 esc=$(printf '\033')
 color() {
