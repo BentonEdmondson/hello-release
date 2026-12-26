@@ -9,4 +9,5 @@ A tiny interactive terminal app, written in POSIX sh.
 PRs are squash-merged and the PR title decides the release: `fix: ...` patch, `feat: ...` minor,
 `feat!: ...` major. Other prefixes (`docs:`, `chore:`, `test:`) don't release.
 
-Changes to `.github/`, `run.sh`, `CLAUDE.md` and `.claude/` need the owner's review.
+CI fails on PRs from anyone but the owner that change `.github/`, `.claude/`, `run.sh`, `CLAUDE.md`,
+`.mcp.json` or `.gitattributes`. If an issue needs that, leave it for the owner.
