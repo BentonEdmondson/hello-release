@@ -16,6 +16,7 @@ expect() {
 }
 
 expect 'q\n' 'Bye!'
+expect 'Q\n' 'Bye!'
 expect '1\nAda\nq\n' 'Hello, Ada!'
 expect '1\n\nq\n' 'Hello, world!'
 expect '2\nq\n' 'hello dev'

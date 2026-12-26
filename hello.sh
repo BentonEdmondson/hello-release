@@ -17,7 +17,7 @@ while :; do
             echo "Hello, ${name:-world}!"
             ;;
         2) echo "hello $VERSION" ;;
-        q) echo "Bye!"; exit 0 ;;
+        q|Q) echo "Bye!"; exit 0 ;;
         *) echo "Unknown choice: $choice" ;;
     esac
 done
