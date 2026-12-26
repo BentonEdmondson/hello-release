@@ -14,4 +14,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2 # the PR's merge commit and its parents
+      # Only the owner may change these. run.sh goes live on merge, without a release.
+      # Claude can't edit this file: its token isn't allowed to push workflow changes.
+      - name: Block changes to protected files
+        if: >-
+          github.event_name == 'pull_request' &&
+          !(github.actor == github.repository_owner &&
+            github.event.pull_request.user.login == github.repository_owner)
+        run: |
+          changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
+          if grep -E '^(\.github/|\.claude/|run\.sh$|(.*/)?CLAUDE(\.local)?\.md$|\.mcp\.json$|\.gitattributes$)' <<< "$changed"; then
+            echo "::error::This PR changes protected files (listed above). The owner has to merge it."
+            exit 1
+          fi
       - run: sh test.sh
