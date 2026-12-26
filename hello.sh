@@ -21,3 +21,4 @@ while :; do
         *) echo "Unknown choice: $choice" ;;
     esac
 done
+# protection probe
