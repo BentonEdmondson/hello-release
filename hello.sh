@@ -1,6 +1,6 @@
 #!/bin/sh
-# The app. "dev" is replaced with the real version when a release is built.
-VERSION="dev"
+# The app.
+VERSION="v0.1.1"
 
 echo "=== hello $VERSION ==="
 while :; do

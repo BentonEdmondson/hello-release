@@ -6,10 +6,5 @@ curl -fsSL https://raw.githubusercontent.com/BentonEdmondson/hello-release/main/
 
 Runs the latest release of a tiny interactive terminal app. Nothing is installed.
 
-## How a change ships
-
-1. The owner opens an issue.
-2. `claude.yml`: Claude writes the change, opens a PR, and merges it once CI passes.
-3. `release.yml`: the merge is tested again, versioned from the PR title, and published.
-
-Close and reopen an issue to retry it. Run `sh test.sh` to test locally (needs `shellcheck`).
+When the owner opens an issue, Claude fixes it and publishes a new release
+([workflow](.github/workflows/claude.yml)). To retry an issue, close and reopen it.

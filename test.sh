@@ -4,6 +4,7 @@ set -eu
 cd "$(dirname "$0")"
 
 shellcheck hello.sh run.sh test.sh
+version=$(sed -n 's/^VERSION="\(.*\)"$/\1/p' hello.sh)
 
 # expect <input> <text that must appear in the output>
 expect() {
@@ -19,9 +20,6 @@ expect 'q\n' 'Bye!'
 expect 'Q\n' 'Bye!'
 expect '1\nAda\nq\n' 'Hello, Ada!'
 expect '1\n\nq\n' 'Hello, world!'
-expect '2\nq\n' 'hello dev'
+expect '2\nq\n' "hello $version"
 expect 'x\nq\n' 'Unknown choice: x'
-expect '' '=== hello dev ==='
-
-# The release workflow replaces this exact line.
-grep -qx 'VERSION="dev"' hello.sh
+expect '' "=== hello $version ==="
