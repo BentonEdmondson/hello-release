@@ -4,13 +4,25 @@ set -eu
 cd "$(dirname "$0")"
 unset NO_COLOR CLICOLOR_FORCE HELLO_STILL HELLO_MOTION
 
-shellcheck hello.sh run.sh test.sh
-version=$(sed -n 's/^VERSION="\(.*\)"$/\1/p' hello.sh)
+shellcheck run.sh release.sh test.sh
+cargo fmt --check
+cargo clippy --quiet --all-targets -- -D warnings
+cargo test --quiet
+cargo build --quiet --release
+hello=$PWD/target/release/hello
+version=v$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
+
+# No dependencies: the lock file lists this package and nothing else.
+[ "$(grep -c '^name = ' Cargo.lock)" = 1 ] || { echo 'FAIL: there are dependencies'; exit 1; }
+echo 'ok: no dependencies'
+# No unsafe code: the compiler refuses it.
+grep -q '^unsafe_code = "forbid"' Cargo.toml || { echo 'FAIL: unsafe code is not forbidden'; exit 1; }
+echo 'ok: unsafe code is forbidden'
 
 # expect <input> <text that must appear in the output>
 expect() {
     # shellcheck disable=SC2059 # the input contains \n escapes
-    out=$(printf "$1" | sh hello.sh)
+    out=$(printf "$1" | "$hello")
     case "$out" in
         *"$2"*) echo "ok: $2" ;;
         *) echo "FAIL: expected '$2' in:"; echo "$out"; exit 1 ;;
@@ -75,7 +87,7 @@ chmod +x "$sounds/player"
 heard() {
     rm -f "$sounds/heard"
     # shellcheck disable=SC2059 # the input contains \n escapes
-    printf "3\n3\n$(ticks 2000 a)\nq\n" | env "$2" HELLO_PLAYER="$sounds/player" sh hello.sh >/dev/null
+    printf "3\n3\n$(ticks 2000 a)\nq\n" | env "$2" HELLO_PLAYER="$sounds/player" "$hello" >/dev/null
     sleep 1
     if [ -z "$1" ]; then
         [ ! -e "$sounds/heard" ] || { echo "FAIL: sound played with $2"; exit 1; }
@@ -169,7 +181,7 @@ expect '4\nr\nl\nb\nq\n' 'Bye!'
 # absent <input> <text that must not appear in the output>
 absent() {
     # shellcheck disable=SC2059 # the input contains \n escapes
-    case "$(printf "$1" | sh hello.sh)" in
+    case "$(printf "$1" | "$hello")" in
         *"$2"*) echo "FAIL: did not expect '$2'"; exit 1 ;;
         *) echo "ok: no $2" ;;
     esac
@@ -186,7 +198,7 @@ motion() {
     shift 3
     got=no
     # shellcheck disable=SC2059 # the input contains \n escapes
-    case "$( (sleep 1; printf "$input") | env "$@" sh hello.sh)" in *"$text"*) got=yes ;; esac
+    case "$( (sleep 1; printf "$input") | env "$@" "$hello")" in *"$text"*) got=yes ;; esac
     [ "$got" = "$want" ] || { echo "FAIL: '$text' shown=$got, expected $want with $*"; exit 1; }
     echo "ok: '$text' shown=$want with $1"
 }
@@ -217,13 +229,37 @@ color() {
     want=$1
     shift
     got=no
-    case "$(printf 'q\n' | env "$@" sh hello.sh)" in *"${esc}["*) got=yes ;; esac
+    case "$(printf 'q\n' | env "$@" "$hello")" in *"${esc}["*) got=yes ;; esac
     [ "$got" = "$want" ] || { echo "FAIL: color=$got, expected $want with $*"; exit 1; }
     echo "ok: color=$want with $*"
 }
 color no TERM=xterm
 color yes CLICOLOR_FORCE=1
 color no CLICOLOR_FORCE=1 NO_COLOR=1
+
+# run.sh, against a local release. script gives it the terminal it reads from.
+release=$api/release
+mkdir "$release"
+cp "$hello" "$release/hello-x86_64-linux"
+cp "$hello" "$release/hello-aarch64-linux"
+tar -czf "$release/hello-source.tar.gz" Cargo.toml Cargo.lock src
+# launch <text that must appear> <env assignment>...
+launch() {
+    text=$1
+    shift
+    out=$( (sleep 1; printf '2\n'; sleep 1; printf 'q\n') |
+        env HELLO_RELEASES="file://$release" HELLO_STILL=1 "$@" script -qec 'sh run.sh' /dev/null)
+    case "$out" in
+        *"$text"*) echo "ok: run.sh showed '$text'" ;;
+        *) echo "FAIL: run.sh did not show '$text':"; echo "$out"; exit 1 ;;
+    esac
+}
+launch "You are running hello $version"
+# Other systems build from the source.
+printf '#!/bin/sh\necho Darwin arm64\n' >"$api/bin/uname"
+chmod +x "$api/bin/uname"
+launch 'Building hello...' PATH="$api/bin:$PATH"
+launch "You are running hello $version" PATH="$api/bin:$PATH"
 
 # The first comment on an issue describes the planned change, not only a fixed phrase.
 grep -q 'never post that phrase alone' CLAUDE.md || { echo 'FAIL: CLAUDE.md does not ask for a summary comment'; exit 1; }
