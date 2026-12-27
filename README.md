@@ -9,6 +9,14 @@ Linux on x86-64 and ARM64 gets a ready-made program. Other systems, including
 macOS, build it on each run, which needs [Rust](https://rustup.rs) 1.89 or newer.
 To keep the screen still, end the command with `| HELLO_STILL=1 sh`.
 
+Pittsburgh in 3D (choice 6) is watched in a web browser: thousands of starlings
+dodge falcons over the Point, with traffic on the bridges. The app simulates and
+draws everything itself, and serves the pictures to this computer only, until you
+press Enter. The traffic is simulated, not live. To watch from another computer,
+end the command with `| HELLO_PORT=8000 sh`, run
+`ssh -L 8000:127.0.0.1:8000 <the computer running hello>`, and open the address
+that the app shows. `HELLO_BROWSER` names a different program to open it with.
+
 Breakout 3D needs a window of at least 64x22 and a 256 color terminal. It plays
 sounds with `afplay`, `paplay`, `pw-play` or `aplay`, and beeps if there is none.
 Press `m` in the game to mute, or end the command with `| HELLO_MUTE=1 sh`.

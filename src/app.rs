@@ -1,6 +1,7 @@
 //! The menus.
 
 use crate::breakout;
+use crate::city;
 use crate::games::{self, Kind};
 use crate::hn;
 use crate::oldos;
@@ -18,6 +19,7 @@ pub fn run(term: &Term) -> Result {
         Item { color: magenta, key: '3', label: "Games" },
         Item { color: cyan, key: '4', label: "Hacker News" },
         Item { color: green, key: '5', label: "Old OS translator" },
+        Item { color: yellow, key: '6', label: "Pittsburgh in 3D" },
         Item { color: red, key: 'q', label: "Quit" },
     ];
     let mut message = String::new();
@@ -39,6 +41,7 @@ pub fn run(term: &Term) -> Result {
                 oldos::menu(term)?;
                 message.clear();
             }
+            "6" => message = city::show(term)?,
             "q" | "Q" => return term.line(&format!("{dim}Bye!{reset}")),
             choice => message = ui::unknown(term.colors, choice),
         }

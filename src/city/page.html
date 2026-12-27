@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pittsburgh in 3D</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0b0d18; overflow: hidden; }
+  body { font: 13px system-ui, sans-serif; color: #eee; }
+  canvas { width: 100%; height: 100%; object-fit: cover; cursor: grab; touch-action: none; }
+  .panel { position: fixed; background: rgba(14, 16, 30, .72); border-radius: 10px; padding: 10px 14px; }
+  #title { top: 12px; left: 12px; }
+  #title h1 { margin: 0 0 2px; font-size: 18px; color: #f0b418; }
+  #controls { left: 12px; right: 12px; bottom: 12px; display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; justify-content: center; }
+  label { display: flex; gap: 6px; align-items: center; }
+  output { min-width: 3.5em; }
+  button, select { font: inherit; }
+  #stopped { top: 45%; left: 50%; transform: translate(-50%, -50%); font-size: 18px; }
+</style>
+<canvas id="view" width="960" height="540"></canvas>
+<div class="panel" id="title">
+  <h1>Pittsburgh in 3D</h1>
+  <div>Drag to look around, scroll to zoom. Simulated, not live traffic.</div>
+  <div id="stats"></div>
+</div>
+<div class="panel" id="controls">
+  <label>Starlings <input type="range" id="birds" min="500" max="15000" step="500" value="5000"><output></output></label>
+  <label>Falcons <input type="range" id="falcons" min="0" max="8" value="2"><output></output></label>
+  <label>Time <select id="hour"><option value="dusk">Dusk</option><option value="day">Day</option><option value="night">Night</option></select></label>
+  <label>Camera <select id="cam"><option value="orbit">Over the city</option><option value="falcon">Ride a falcon</option></select></label>
+  <label>Detail <select id="size"><option value="640x360">Low</option><option value="960x540" selected>Medium</option><option value="1280x720">High</option></select></label>
+  <label><input type="checkbox" id="turn" checked> Turn</label>
+  <button id="scatter">Scatter (s)</button>
+  <button id="pause">Pause (space)</button>
+</div>
+<div class="panel" id="stopped" hidden>hello has stopped. Choose Pittsburgh in the menu again for a new address.</div>
+<script>
+  const $ = id => document.getElementById(id);
+  const canvas = $('view'), context = canvas.getContext('2d');
+  let yaw = 4.25, pitch = 0.3, dist = 560, paused = false, drag = null;
+  let frames = 0, since = performance.now(), fps = 0, last = since;
+
+  const set = query => fetch('set?' + query, { method: 'POST' }).catch(() => {});
+  for (const id of ['birds', 'falcons']) {
+    const input = $(id), label = input.nextElementSibling;
+    label.textContent = input.value;
+    input.oninput = () => label.textContent = input.value;
+    input.onchange = () => set(id + '=' + input.value);
+    // A reloaded page may keep its sliders where they were.
+    set(id + '=' + input.value);
+  }
+  set('pause=0');
+  $('scatter').onclick = () => set('scatter=1');
+  $('pause').onclick = () => {
+    paused = !paused;
+    $('pause').textContent = paused ? 'Resume (space)' : 'Pause (space)';
+    set('pause=' + (paused ? 1 : 0));
+  };
+  addEventListener('keydown', event => {
+    if (event.key === ' ') { event.preventDefault(); $('pause').click(); }
+    if (event.key === 's') $('scatter').click();
+  });
+  // Some browsers press a focused button when the space bar comes back up.
+  addEventListener('keyup', event => {
+    if (event.key === ' ') event.preventDefault();
+  });
+  canvas.onpointerdown = event => {
+    drag = [event.clientX, event.clientY];
+    canvas.setPointerCapture(event.pointerId);
+    $('turn').checked = false;
+  };
+  canvas.onpointerup = canvas.onpointercancel = () => drag = null;
+  canvas.onpointermove = event => {
+    if (!drag) return;
+    yaw += (event.clientX - drag[0]) * 0.006;
+    pitch = Math.min(1.45, Math.max(0.04, pitch + (event.clientY - drag[1]) * 0.004));
+    drag = [event.clientX, event.clientY];
+  };
+  canvas.addEventListener('wheel', event => {
+    event.preventDefault();
+    dist = Math.min(1400, Math.max(90, dist * Math.exp(event.deltaY * 0.001)));
+  }, { passive: false });
+
+  async function draw() {
+    const now = performance.now();
+    if ($('turn').checked) yaw += (now - last) * 0.00005;
+    last = now;
+    const [w, h] = $('size').value.split('x').map(Number);
+    const query = new URLSearchParams({ w, h, yaw, pitch, dist, hour: $('hour').value, cam: $('cam').value });
+    try {
+      const response = await fetch('frame?' + query);
+      if (!response.ok) throw new Error(response.status);
+      const pixels = new Uint8ClampedArray(await response.arrayBuffer());
+      if (pixels.length !== w * h * 4) throw new Error('short picture');
+      if (canvas.width !== w) { canvas.width = w; canvas.height = h; }
+      context.putImageData(new ImageData(pixels, w, h), 0, 0);
+      frames++;
+      if (now - since > 1000) { fps = frames * 1000 / (now - since); frames = 0; since = now; }
+      const rate = fps ? fps.toFixed(0) + ' frames a second: ' : '';
+      $('stats').textContent = rate + response.headers.get('X-Stats');
+      $('stopped').hidden = true;
+      // No more than 30 pictures a second.
+      setTimeout(() => requestAnimationFrame(draw), Math.max(0, 30 - (performance.now() - now)));
+    } catch {
+      $('stopped').hidden = false;
+      setTimeout(draw, 1000);
+    }
+  }
+  draw();
+</script>
+</html>

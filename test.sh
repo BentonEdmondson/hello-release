@@ -2,7 +2,7 @@
 # Runs all checks. Usage: sh test.sh
 set -eu
 cd "$(dirname "$0")"
-unset NO_COLOR CLICOLOR_FORCE HELLO_STILL HELLO_MOTION
+unset NO_COLOR CLICOLOR_FORCE HELLO_STILL HELLO_MOTION HELLO_BROWSER HELLO_PORT
 
 shellcheck run.sh release.sh test.sh
 cargo fmt --check
@@ -143,6 +143,71 @@ expect '5\nchmod 750 a\nb\nq\n' '(O:RWED,G:RE,W) a'
 expect '5\ncd ..\nb\nq\n' 'Paths are shown as typed'
 expect '5\n\nb\nq\n' 'Bye!'
 
+# Pittsburgh in 3D, served to a web browser.
+expect 'q\n' 'Pittsburgh in 3D'
+expect '6\n\nq\n' 'Pittsburgh in 3D is live at:'
+expect '6\n\nq\n' 'http://127.0.0.1:'
+expect '6\n\nq\n' 'Bye!'
+
+web=$(mktemp -d)
+mkfifo "$web/keys"
+# shellcheck disable=SC2016 # the browser expands this, not this script
+printf '#!/bin/sh\necho "$1" >"%s/opened"\n' "$web" >"$web/browser"
+chmod +x "$web/browser"
+HELLO_BROWSER="$web/browser" "$hello" <"$web/keys" >"$web/out" &
+app=$!
+exec 3>"$web/keys"
+printf '6\n' >&3
+tries=0
+until [ -s "$web/opened" ]; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 100 ] || { echo 'FAIL: no browser was opened'; exit 1; }
+    sleep 0.1
+done
+url=$(cat "$web/opened")
+# get <curl arguments>: fetches from the app, going through no proxy.
+get() {
+    curl -s --noproxy '*' --max-time 20 "$@"
+}
+# check <what> <command>...
+check() {
+    what=$1
+    shift
+    "$@" || { echo "FAIL: $what"; exit 1; }
+    echo "ok: $what"
+}
+# status <code> <curl arguments>
+status() {
+    want=$1
+    shift
+    # curl fails when nothing answers, and then the code is 000.
+    got=$(get -o /dev/null -w '%{http_code}' "$@") || :
+    [ "$got" = "$want" ] || { echo "FAIL: status $got, expected $want for $*"; exit 1; }
+    echo "ok: status $want"
+}
+check 'the browser gets the address on screen' grep -qF "$url" "$web/out"
+get "$url" >"$web/page"
+check 'the page is served' grep -q '<title>Pittsburgh in 3D</title>' "$web/page"
+get "${url}frame?w=320&h=180&hour=night" >"$web/frame"
+check 'a picture has four bytes a pixel' [ "$(wc -c <"$web/frame")" -eq $((320 * 180 * 4)) ]
+sleep 1
+get "${url}frame?w=320&h=180&hour=night" >"$web/later"
+check 'things move' [ "$(cksum <"$web/frame")" != "$(cksum <"$web/later")" ]
+status 200 -X POST "${url}set?birds=800&falcons=1&pause=1"
+sleep 0.2
+get "${url}frame?w=320&h=180" >"$web/frame"
+sleep 0.5
+get "${url}frame?w=320&h=180" >"$web/later"
+check 'pause holds everything still' cmp -s "$web/frame" "$web/later"
+status 404 "${url%/*/}/"
+status 404 "${url%/*/}/00000000000000000000000000000000/"
+status 404 -H 'Host: example.com' "$url"
+printf '\nq\n' >&3
+exec 3>&-
+check 'the app ends normally' wait "$app"
+status 000 "$url"
+rm -rf "$web"
+
 # Hacker News, read from fixture files instead of the network.
 api=$(mktemp -d)
 trap 'rm -rf "$api"' EXIT
@@ -204,7 +269,7 @@ motion() {
 }
 motion yes '━' 'q\n' HELLO_MOTION=1
 motion yes "$(printf '\0337\033[1;2H')" 'q\n' HELLO_MOTION=1
-motion yes "$(printf '\033[10;2H')" 'q\n' HELLO_MOTION=1
+motion yes "$(printf '\033[11;2H')" 'q\n' HELLO_MOTION=1
 motion yes 'Bye!' 'q\n' HELLO_MOTION=1
 motion yes 'Tunnel run' '3\nb\nq\n' HELLO_MOTION=1
 # Typed-ahead input stops each animation just as it starts, which must not hang.

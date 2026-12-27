@@ -4,6 +4,7 @@
 
 mod app;
 mod breakout;
+mod city;
 mod games;
 mod hn;
 mod json;
