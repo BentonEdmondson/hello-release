@@ -39,19 +39,62 @@ expect '3\nb\nq\n' 'Bye!'
 expect '3\nx\nb\nq\n' 'Unknown choice: x'
 expect '3\n1\nq\n' 'SNAKE  Score: 0'
 expect '3\n2\nq\n' 'SPACE INVADERS  Score: 0  Lives: 3'
-expect '3\n3\nq\n' 'BREAKOUT  Score: 0  Lives: 3'
+expect '3\n3\nq\n' 'BREAKOUT 3D  Score: 0  Lives: 3  Level 1/5'
 expect '3\n4\nq\n' 'STAR CATCHER  Score: 0  Lives: 3'
 expect '3\n5\nq\n' 'TUNNEL RUN  Score: 0'
 expect "3\n1\n$(ticks 60 '')\nq\n" 'Game over!'
 expect "3\n1\nw\n$(ticks 20 '')\nq\n" 'Game over!'
 expect "3\n2\n$(ticks 100 ' ')\nq\n" 'Score: 10'
 expect "3\n2\n$(ticks 1500 '')\nq\n" 'Game over!'
-expect "3\n3\n$(ticks 100 '')\nq\n" 'Score: 1'
+expect "3\n3\n$(ticks 100 '')\nq\n" 'Score: 10'
 expect "3\n3\n$(ticks 2000 a)\nq\n" 'Game over!'
 expect "3\n4\n$(ticks 6000 '')\nq\n" 'Game over!'
 expect "3\n5\n$(ticks 20 a)\nq\n" 'Game over!'
+
+# Breakout 3D: the levels, the picture and the sounds.
+expect '3\n3\nq\n' 'LEVEL 1 - NEON GATE'
+HELLO_LEVEL=5 expect '3\n3\nq\n' 'Level 5/5  THE CORE'
+HELLO_SIZE='22 64' expect '3\n3\nq\n' 'BREAKOUT 3D'
+HELLO_SIZE='50 200' expect '3\n3\nq\n' 'BREAKOUT 3D'
+HELLO_SIZE='0 0' expect '3\n3\nq\n' 'BREAKOUT 3D'
+HELLO_SIZE='24 63' expect '3\n3\nq\n' 'Breakout 3D needs a 64x22 window.'
+HELLO_SIZE='21 80' expect '3\n3\nq\n' 'Breakout 3D needs a 64x22 window.'
+CLICOLOR_FORCE=1 expect '3\n3\nq\n' '38;5;'
+expect '3\n3\nm\nq\n' 'm unmute'
+# The test player follows the ball, so every level can be cleared.
+for level in 1 2 3 4; do
+    HELLO_AUTO=1 HELLO_LEVEL=$level expect "3\n3\n$(ticks 4000 '')\nq\n" "Level $((level + 1))/5"
+done
+HELLO_AUTO=1 expect "3\n3\n$(ticks 20000 '')\nq\n" 'Y O U   W I N !'
+
+sounds=$(mktemp -d)
+# shellcheck disable=SC2016 # the player expands these, not this script
+printf '#!/bin/sh\necho "${1##*/} $(head -c 4 "$1" 2>/dev/null)" >>"%s/heard"\n' "$sounds" >"$sounds/player"
+chmod +x "$sounds/player"
+# heard <text the player must have been given> <env assignment>
+heard() {
+    rm -f "$sounds/heard"
+    # shellcheck disable=SC2059 # the input contains \n escapes
+    printf "3\n3\n$(ticks 2000 a)\nq\n" | env "$2" HELLO_PLAYER="$sounds/player" sh hello.sh >/dev/null
+    sleep 1
+    if [ -z "$1" ]; then
+        [ ! -e "$sounds/heard" ] || { echo "FAIL: sound played with $2"; exit 1; }
+    else
+        grep -q "$1" "$sounds/heard" || { echo "FAIL: did not hear $1"; exit 1; }
+    fi
+    echo "ok: heard '$1' with $2"
+}
+# The game may be gone before the last player opens its file, so only the first
+# sound is checked for being a WAV file.
+heard 'paddle.wav RIFF' TERM=dumb
+for sound in wall brick lose over; do
+    heard "$sound.wav" TERM=dumb
+done
+heard '' HELLO_MUTE=1
+rm -rf "$sounds"
 unset HELLO_TEST
 expect '3\n1\nb\nq\n' 'Games need a terminal.'
+expect '3\n3\nb\nq\n' 'Games need a terminal.'
 
 # Old OS translator.
 expect 'q\n' 'Old OS translator'

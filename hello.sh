@@ -1,6 +1,6 @@
 #!/bin/sh
 # The app.
-VERSION="v0.5.0"
+VERSION="v0.6.0"
 
 # Colors only on a capable terminal. NO_COLOR turns them off, CLICOLOR_FORCE on.
 tty=''
@@ -136,7 +136,7 @@ games_menu() {
         header 'games'
         item "$green" 1 'Snake'
         item "$yellow" 2 'Space invaders'
-        item "$magenta" 3 'Breakout'
+        item "$magenta" 3 'Breakout 3D'
         item "$cyan" 4 'Star catcher'
         item "$green" 5 'Tunnel run'
         item "$red" b 'Back'
@@ -148,7 +148,7 @@ games_menu() {
         case "$choice" in
             1) play snake ;;
             2) play invaders ;;
-            3) play breakout ;;
+            3) breakout ;;
             4) play catcher ;;
             5) play tunnel ;;
             b|B|q|Q) message=''; return ;;
@@ -163,7 +163,7 @@ restore() {
     [ -n "$stty_saved" ] || return 0
     stty "$stty_saved"
     stty_saved=''
-    printf '\033[?25h'
+    printf '\033[0m\033[?25h'
 }
 # Where Hacker News downloads go while they are being read.
 hn_dir=''
@@ -171,12 +171,13 @@ cleanup() {
     still
     restore
     [ -z "$hn_dir" ] || rm -rf "$hn_dir"
+    [ -z "$snd_dir" ] || rm -rf "$snd_dir"
 }
 trap cleanup EXIT
 trap 'exit 130' HUP INT TERM
 
-# play <snake|invaders|breakout|catcher|tunnel>
-# The games are one awk program. Ten times a second it reads the keys pressed
+# play <snake|invaders|catcher|tunnel>
+# These games are one awk program. Ten times a second it reads the keys pressed
 # since the last tick. With HELLO_TEST set, each input line is one tick instead.
 play() {
     if [ -z "${HELLO_TEST:-}" ]; then
@@ -198,7 +199,6 @@ BEGIN {
     for (i = 0; i < W; i++) bar = bar "─"
     if (game == "snake") snake_init()
     else if (game == "invaders") invaders_init()
-    else if (game == "breakout") breakout_init()
     else if (game == "catcher") catcher_init()
     else tunnel_init()
     draw()
@@ -236,7 +236,6 @@ function read_keys(    cmd, line) {
 function press(k) {
     if (game == "snake") snake_press(k)
     else if (game == "invaders") invaders_press(k)
-    else if (game == "breakout") breakout_press(k)
     else if (game == "catcher") catcher_press(k)
     else tunnel_press(k)
 }
@@ -244,7 +243,6 @@ function press(k) {
 function step() {
     if (game == "snake") snake_step()
     else if (game == "invaders") invaders_step()
-    else if (game == "breakout") breakout_step()
     else if (game == "catcher") catcher_step()
     else tunnel_step()
 }
@@ -257,7 +255,6 @@ function draw(    x, y, out, eol, name, help) {
     split("", cell)
     if (game == "snake") { snake_draw(); name = "SNAKE"; help = "arrows/WASD turn" }
     else if (game == "invaders") { invaders_draw(); name = "SPACE INVADERS"; help = "left/right move, space fire" }
-    else if (game == "breakout") { breakout_draw(); name = "BREAKOUT"; help = "left/right move" }
     else if (game == "catcher") { catcher_draw(); name = "STAR CATCHER"; help = "catch *, dodge @" }
     else { tunnel_draw(); name = "TUNNEL RUN"; help = "left/right steer" }
     eol = testing ? "\n" : "\033[K\n"
@@ -370,48 +367,6 @@ function invaders_draw(    c, r, i) {
     put(px, H - 1, "A", cyan)
 }
 
-# Breakout: clear the bricks without dropping the ball.
-function breakout_init() {
-    lives = 3; px = 12
-    breakout_wall()
-    breakout_serve()
-}
-function breakout_wall(    i, r) {
-    for (i = 0; i < 10; i++) for (r = 2; r < 6; r++) brick[i, r] = 1
-    bricks = 40
-}
-function breakout_serve() {
-    bx = px + 3; by = H - 2; vy = -1; vx = rand() < 0.5 ? -1 : 1
-}
-function breakout_press(k) {
-    if (k == "a" && px > 0) px -= 2
-    if (k == "d" && px < W - 6) px += 2
-}
-function breakout_step(    nx, ny, i) {
-    if (t % 2) return
-    if (bx + vx < 0 || bx + vx >= W) vx = -vx
-    if (by + vy < 0) vy = 1
-    nx = bx + vx; ny = by + vy
-    i = int(nx / 3)
-    if ((i, ny) in brick) {
-        delete brick[i, ny]
-        score++; vy = -vy
-        if (--bricks == 0) { breakout_wall(); breakout_serve() }
-    } else if (ny == H - 1) {
-        if (nx >= px && nx < px + 6) { vy = -1; vx = nx < px + 3 ? -1 : 1 }
-        else { lose_life(); breakout_serve() }
-    } else { bx = nx; by = ny }
-}
-function breakout_draw(    i, r, j) {
-    for (i = 0; i < 10; i++) for (r = 2; r < 6; r++)
-        if ((i, r) in brick) {
-            for (j = 0; j < 3; j++)
-                put(i * 3 + j, r, substr("[=]", j + 1, 1), r == 2 ? red : r == 3 ? yellow : r == 4 ? green : magenta)
-        }
-    for (j = 0; j < 6; j++) put(px + j, H - 1, "=", cyan)
-    put(bx, by, "o", bold)
-}
-
 # Star catcher: catch the stars, dodge the bombs.
 function catcher_init() {
     lives = 3; px = 13; falls = 0
@@ -467,6 +422,564 @@ function tunnel_draw(    x, y) {
 }
 '
     restore
+    message=''
+}
+
+# Breakout 3D has its own awk program. It draws the table in perspective into a
+# picture two pixels per character cell, and sends only the cells that changed.
+
+# Where the sound effects are while the game runs.
+snd_dir=''
+
+# Prints "<name> <printf escapes>" lines, one 8-bit mono WAV file each.
+breakout_wavs() {
+    LC_ALL=C awk '
+function byte(n) { wav = wav sprintf("\\%03o", n) }
+function text(s,    i) { for (i = 1; i <= length(s); i++) byte(code[substr(s, i, 1)]) }
+function le(n, size,    i) { for (i = 0; i < size; i++) { byte(n % 256); n = int(n / 256) } }
+
+# A square wave through the notes, sliding by slide, mixed with noise, fading out.
+function sound(name, notes, secs, slide, noise,    f, nn, n, i, j, hz, phase, v, vol) {
+    nn = split(notes, f, " ")
+    n = int(secs * 8000)
+    wav = ""
+    text("RIFF"); le(36 + n, 4); text("WAVEfmt "); le(16, 4); le(1, 2); le(1, 2)
+    le(8000, 4); le(8000, 4); le(1, 2); le(8, 2); text("data"); le(n, 4)
+    for (i = 0; i < n; i++) {
+        j = int(i * nn / n)
+        hz = f[j + 1] * (1 + slide * i / n)
+        phase += hz / 8000
+        v = (phase - int(phase) < 0.5) ? 1 : -1
+        v = v * (1 - noise) + (rand() * 2 - 1) * noise
+        vol = 48 * (1 - i / n)
+        byte(int(128 + v * vol))
+    }
+    print name, wav
+}
+
+BEGIN {
+    srand(7)
+    for (i = 32; i < 127; i++) code[sprintf("%c", i)] = i
+    sound("wall", "220", 0.05, -0.2, 0)
+    sound("paddle", "330 440", 0.08, 0, 0)
+    sound("brick", "660 990", 0.09, 0, 0.25)
+    sound("armor", "1500 1100", 0.07, 0, 0.1)
+    sound("steel", "1900", 0.05, 0, 0.4)
+    sound("lose", "440 330 220 110", 0.45, -0.3, 0.1)
+    sound("level", "523 659 784 1047", 0.45, 0, 0)
+    sound("win", "523 659 784 1047 784 1047 1319 1568", 0.9, 0, 0)
+    sound("over", "392 311 262 196", 0.8, -0.1, 0.05)
+}'
+}
+
+# Picks a sound player and writes the sounds. With no player, the bell is used.
+breakout_sound() {
+    player=${HELLO_PLAYER:-}
+    if [ -z "$player" ] && [ -z "${HELLO_TEST:-}" ]; then
+        if command -v afplay >/dev/null 2>&1; then player=afplay
+        elif command -v paplay >/dev/null 2>&1; then player=paplay
+        elif command -v pw-play >/dev/null 2>&1; then player=pw-play
+        elif command -v aplay >/dev/null 2>&1; then player='aplay -q'
+        fi
+    fi
+    [ -n "$player" ] && [ -z "${HELLO_MUTE:-}" ] || return 0
+    snd_dir=$(mktemp -d) || { player=''; return 0; }
+    breakout_wavs | while read -r name bytes; do
+        # shellcheck disable=SC2059 # the bytes are printf escapes
+        printf "$bytes" >"$snd_dir/$name.wav"
+    done
+}
+
+breakout() {
+    if [ -z "${HELLO_TEST:-}" ]; then
+        if [ -z "$tty" ] || [ ! -t 0 ]; then
+            message="${red}Games need a terminal.$reset"
+            return
+        fi
+        size=$(stty size 2>/dev/null)
+    else
+        size=${HELLO_SIZE:-}
+    fi
+    size=${size:-24 80}
+    rows=${size% *} cols=${size#* }
+    # Some terminals do not say how big they are.
+    [ "$rows" -gt 0 ] && [ "$cols" -gt 0 ] || { rows=24 cols=80; }
+    if [ "$cols" -lt 64 ] || [ "$rows" -lt 22 ]; then
+        message="${red}Breakout 3D needs a 64x22 window.$reset"
+        return
+    fi
+    breakout_sound
+    if [ -z "${HELLO_TEST:-}" ]; then
+        stty_saved=$(stty -g)
+        stty -icanon -echo min 0 time 0
+        printf '\033[?25l\033[H\033[2J'
+    fi
+    HELLO_SND=$snd_dir LC_ALL=C awk -v testing="${HELLO_TEST:-}" -v cols="$cols" -v rows="$rows" \
+        -v color="${reset:+1}" -v player="${player:-}" -v muted="${HELLO_MUTE:+1}" \
+        -v calm="${HELLO_STILL:+1}" -v start="${HELLO_LEVEL:-1}" -v auto="${HELLO_AUTO:-}" '
+# World: x runs 0..40 across the table, z from 0 (near) to FZ (far), y is up.
+BEGIN {
+    if (testing) srand(1); else srand()
+    FZ = 46; HW = 4; D0 = 50
+    VW = cols > 100 ? 100 : cols
+    VR = rows - 2
+    if (VR > int(VW * 0.34)) VR = int(VW * 0.34)
+    VH = VR * 2
+    left = int((cols - VW) / 2)
+    near = 0.9 * VW / 40
+    FL = near * D0
+    ynear = VH - 2; yfar = VH * 0.12
+    CH = (ynear - yfar) / (near - FL / (FZ + D0))
+    HY = ynear - CH * near
+
+    palette()
+    backdrop()
+    levels()
+    score = 0; lives = 3; over = 0; t = 0; pad = 20; target = 20
+    level = int(start)
+    if (level < 1 || level > nlevels) level = 1
+    load_level()
+    draw()
+    while (read_keys()) {
+        quit = 0
+        n = length(keys)
+        for (i = 1; i <= n; i++) {
+            k = substr(keys, i, 1)
+            if (k == "q") quit = 1
+            else press(k)
+        }
+        if (quit) break
+        t++
+        was = over " " level
+        if (!over) step()
+        effects()
+        # Tests only look at the first frame, new levels, the end and the last one.
+        if (!testing || over " " level != was) draw()
+    }
+    if (testing) draw()
+    if (color) printf "\033[0m"
+}
+
+function read_keys(    cmd, line) {
+    if (testing) {
+        if ((getline keys) <= 0) return 0
+    } else {
+        cmd = "sleep 0.05; dd bs=64 count=1 2>/dev/null"
+        keys = ""
+        while ((cmd | getline line) > 0) keys = keys line
+        close(cmd)
+    }
+    gsub(/\033(\[|O)C/, "d", keys)
+    gsub(/\033(\[|O)D/, "a", keys)
+    gsub(/\033(\[|O)[AB]/, "", keys)
+    keys = tolower(keys)
+    return 1
+}
+
+function press(k) {
+    if (k == "m") muted = !muted
+    if (over) return
+    # Turning around forgets the rest of the old move.
+    if (k == "a") target = (target > pad ? pad : target) - 4
+    if (k == "d") target = (target < pad ? pad : target) + 4
+    if (target < HW) target = HW
+    if (target > 40 - HW) target = 40 - HW
+    if (k == " " && hold) launch()
+}
+
+# ---------------------------------------------------------------- game
+
+function level_row(n, s) { layout[n, ++depth[n]] = s }
+
+function level_name(s) { names[++nlevels] = s }
+
+# Rows are listed far to near. Letters are colors, S takes two hits, G three,
+# and # is steel that never breaks.
+function levels(    n) {
+    level_name("NEON GATE"); n = nlevels
+    level_row(n, "mmmmmmmm"); level_row(n, "bbbbbbbb"); level_row(n, "gggggggg"); level_row(n, "yyyyyyyy")
+    level_name("PYRAMID"); n = nlevels
+    level_row(n, "...SS..."); level_row(n, "..rrrr.."); level_row(n, ".oooooo."); level_row(n, "yyyyyyyy")
+    level_name("CHECKERS"); n = nlevels
+    level_row(n, "m.m.m.m."); level_row(n, ".b.b.b.b"); level_row(n, "g.g.g.g."); level_row(n, ".y.y.y.y"); level_row(n, "r.r.r.r.")
+    level_name("FORTRESS"); n = nlevels
+    level_row(n, "SSSSSSSS"); level_row(n, "bbbbbbbb"); level_row(n, "bbGGGGbb"); level_row(n, "........"); level_row(n, "#..##..#")
+    level_name("THE CORE"); n = nlevels
+    level_row(n, "SSSSSSSS"); level_row(n, "rrrrrrrr"); level_row(n, "#mmGGmm#"); level_row(n, "#mGGGGm#"); level_row(n, "#oooooo#"); level_row(n, ".#....#.")
+}
+
+function load_level(    r, c, ch) {
+    split("", kind); split("", hp); split("", flash)
+    bricks = 0
+    for (r = 1; r <= depth[level]; r++)
+        for (c = 0; c < 8; c++) {
+            ch = substr(layout[level, r], c + 1, 1)
+            if (ch == ".") continue
+            kind[c, r] = ch
+            hp[c, r] = ch == "G" ? 3 : ch == "S" ? 2 : 1
+            if (ch != "#") bricks++
+        }
+    dirty = 1
+    banner = 40
+    serve()
+}
+
+function serve() {
+    hold = 40; bx = pad; bz = 4; vx = 0; vz = 0
+    split("", trail_x); split("", trail_z)
+}
+
+# Sets the ball moving away at angle a, at most 1.1 either side of straight. Some
+# awks are built without sin and cos, so these are their first few terms.
+function aim_ball(a) {
+    vx = pace * a * (1 - a * a / 6 + a * a * a * a / 120)
+    vz = pace * (1 - a * a / 2 + a * a * a * a / 24)
+}
+
+function launch(    a) {
+    pace = 0.95 + 0.1 * level
+    a = (0.2 + rand() * 0.4) * (rand() < 0.5 ? -1 : 1)
+    aim_ball(a)
+    hold = 0; banner = 0
+    sfx("paddle")
+}
+
+# The near edge of row r.
+function row_z(r) { return 20 + (6 - r) * 4 }
+
+# The row and column of the brick at a point go in hit_c and hit_r.
+function brick_at(x, z) {
+    if (z < 20 || z >= 20 + 6 * 4) return 0
+    hit_c = int(x / 5)
+    hit_r = 6 - int((z - 20) / 4)
+    return (hit_c, hit_r) in kind
+}
+
+function strike(c, r) {
+    dirty = 1
+    flash[c, r] = 3
+    if (kind[c, r] == "#") { sfx("steel"); return }
+    if (--hp[c, r] > 0) { score += 5; sfx("armor"); burst(c, r, 4); return }
+    burst(c, r, 14)
+    delete kind[c, r]; delete hp[c, r]; delete flash[c, r]
+    score += 10; bricks--
+    shake = 2
+    sfx("brick")
+}
+
+function step(    i, n, s, nx, nz, off) {
+    # The test player keeps the paddle under the ball, a little off center.
+    if (auto) { if (t % 50 == 0) aim = rand() * 8 - 4; target = pad = clamp(bx + aim, HW, 40 - HW) }
+    pad += clamp(target - pad, -2.5, 2.5)
+    if (hold) {
+        bx = pad
+        if (--hold == 0) launch()
+        return
+    }
+    for (i = 5; i > 1; i--) if ((i - 1) in trail_x) { trail_x[i] = trail_x[i - 1]; trail_z[i] = trail_z[i - 1] }
+    trail_x[1] = bx; trail_z[1] = bz
+
+    n = int(pace / 0.4) + 1
+    for (s = 0; s < n; s++) {
+        nx = bx + vx / n
+        if (nx < 0.6 || nx > 39.4) { vx = -vx; sfx("wall") }
+        else if (brick_at(nx, bz)) { strike(hit_c, hit_r); vx = -vx }
+        else bx = nx
+
+        nz = bz + vz / n
+        if (nz > FZ - 0.6) { vz = -vz; sfx("wall") }
+        else if (brick_at(bx, nz)) { strike(hit_c, hit_r); vz = -vz }
+        else if (vz < 0 && nz <= 3.4 && nz >= 1.5 && bx >= pad - HW - 0.8 && bx <= pad + HW + 0.8) {
+            # Where it lands on the paddle decides where it goes.
+            off = clamp((bx - pad) / (HW + 0.8), -1, 1)
+            aim_ball(off * 1.1)
+            glow = 4
+            sfx("paddle")
+        } else bz = nz
+
+        if (bz < -1) {
+            shake = 8
+            if (--lives <= 0) { lives = 0; over = 1; sfx("over") }
+            else { sfx("lose"); serve() }
+            return
+        }
+        if (!bricks) {
+            if (level == nlevels) { over = 2; sfx("win") }
+            else { level++; sfx("level"); load_level() }
+            return
+        }
+    }
+}
+
+function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v }
+
+# Debris that flies out of a brick.
+function burst(c, r, n,    i, p, ch) {
+    ch = kind[c, r]
+    for (i = 0; i < n; i++) {
+        p = spark++ % 60
+        qx[p] = c * 5 + rand() * 5; qy[p] = 2 + rand() * 2; qz[p] = row_z(r) + rand() * 2.8
+        ux[p] = rand() * 1.6 - 0.8; uy[p] = 0.4 + rand(); uz[p] = rand() * 1.6 - 1
+        life[p] = 8 + int(rand() * 10)
+        tint[p] = i % 4 ? top[ch] : white
+    }
+}
+
+function effects(    p, key) {
+    for (p in life) {
+        qx[p] += ux[p]; qy[p] += uy[p]; qz[p] += uz[p]; uy[p] -= 0.16
+        if (qy[p] < 0) { qy[p] = 0; uy[p] = -uy[p] / 2 }
+        if (--life[p] <= 0) delete life[p]
+    }
+    for (key in flash) if (--flash[key] <= 0) { delete flash[key]; dirty = 1 }
+    if (shake) shake--
+    if (glow) glow--
+    if (banner) banner--
+}
+
+function sfx(name) {
+    if (muted) return
+    if (player != "") {
+        # One bounce sound per tick is enough.
+        if ((name == "wall" || name == "paddle") && sounded == t) return
+        sounded = t
+        system(player " \"$HELLO_SND\"/" name ".wav >/dev/null 2>&1 </dev/null &")
+    } else if (!testing && name != "wall" && name != "paddle" && name != "steel") {
+        printf "\a"
+    }
+}
+
+# ---------------------------------------------------------------- picture
+
+# A color from levels 0..5 of red, green and blue, and its character without color.
+function rgb(r, g, b, ch) {
+    ncolors++
+    ansi[ncolors] = 16 + 36 * r + 6 * g + b
+    glyph[ncolors] = ch
+    return ncolors
+}
+
+function gray(n, ch) {
+    ncolors++
+    ansi[ncolors] = 232 + n
+    glyph[ncolors] = ch
+    return ncolors
+}
+
+function material(ch, t1, f1, s1) {
+    top[ch] = t1; front[ch] = f1; side[ch] = s1
+}
+
+function palette() {
+    white = rgb(5, 5, 5, "O")
+    ball_mid = rgb(4, 4, 5, "O")
+    ball_dark = rgb(2, 2, 4, "O")
+    trail[1] = rgb(3, 4, 5, "o"); trail[2] = rgb(1, 3, 5, ".")
+    trail[3] = rgb(1, 2, 4, "."); trail[4] = rgb(0, 1, 3, "."); trail[5] = rgb(0, 0, 2, ".")
+    shadow = gray(0, " ")
+
+    material("r", rgb(5, 2, 2, "#"), rgb(4, 0, 0, "%"), rgb(2, 0, 0, ":"))
+    material("o", rgb(5, 4, 1, "#"), rgb(5, 2, 0, "%"), rgb(3, 1, 0, ":"))
+    material("y", rgb(5, 5, 2, "#"), rgb(4, 4, 0, "%"), rgb(2, 2, 0, ":"))
+    material("g", rgb(2, 5, 2, "#"), rgb(0, 4, 0, "%"), rgb(0, 2, 0, ":"))
+    material("b", rgb(2, 4, 5, "#"), rgb(0, 2, 5, "%"), rgb(0, 1, 3, ":"))
+    material("m", rgb(5, 2, 5, "#"), rgb(4, 0, 4, "%"), rgb(2, 0, 2, ":"))
+    material("S", gray(22, "#"), gray(17, "%"), gray(11, ":"))
+    material("G", rgb(5, 5, 3, "#"), rgb(4, 3, 0, "%"), rgb(2, 1, 0, ":"))
+    material("#", gray(13, "X"), gray(8, "X"), gray(5, "x"))
+    material("wall", rgb(1, 4, 5, "|"), rgb(0, 2, 3, "|"), rgb(0, 1, 2, "|"))
+    material("pad", rgb(3, 5, 5, "="), rgb(0, 4, 5, "="), rgb(0, 2, 3, "="))
+    material("hot", white, rgb(3, 5, 5, "="), rgb(1, 4, 5, "="))
+    crack = gray(3, " ")
+    star = gray(20, "."); dimstar = gray(12, " ")
+    floor1 = gray(1, " "); floor2 = gray(2, " "); floor3 = gray(3, " ")
+    grid1 = rgb(1, 0, 2, " "); grid2 = rgb(2, 0, 3, " ")
+    sky[0] = gray(0, " "); sky[1] = rgb(0, 0, 1, " "); sky[2] = rgb(1, 0, 1, " ")
+    sky[3] = rgb(2, 0, 2, " "); sky[4] = rgb(3, 0, 2, " ")
+}
+
+# The sky and the floor never move, so they are worked out once.
+function backdrop(    i, j, s, x, z, c, horizon) {
+    horizon = HY + CH * FL / (FZ + D0)
+    for (j = 0; j < VH; j++)
+        for (i = 0; i < VW; i++) {
+            c = sky[int(clamp(j / horizon, 0, 0.99) * 5)]
+            if (j + 0.5 >= horizon) {
+                # Dark ground around the table, with neon lines running away.
+                c = sky[0]
+                if (j % 6 == 0) c = sky[1]
+                s = (j + 0.5 - HY) / CH
+                z = FL / s - D0
+                x = (i + 0.5 - VW / 2) / s + 20
+                if (x >= 0 && x <= 40 && z >= 0) {
+                    c = z > 30 ? floor1 : z > 14 ? floor2 : floor3
+                    if (z % 8 < 0.9 / s || (x + 0.5 / s) % 10 < 1 / s) c = z > 20 ? grid1 : grid2
+                }
+            }
+            back[j * VW + i] = c
+        }
+}
+
+function scale(z) { return FL / (z + D0) }
+function sx(x, z) { return VW / 2 + (x - 20) * scale(z) }
+function sy(y, z) { return HY + (CH - y) * scale(z) }
+
+function dot(i, j, c) {
+    if (i >= 0 && i < VW && j >= 0 && j < VH) fb[j * VW + i] = c
+}
+
+# A quad with level top and bottom edges.
+function flat(y0, y1, l0, r0, l1, r1, c,    j, i, f, a, b) {
+    for (j = int(y0 + 0.5); j + 0.5 < y1; j++) {
+        f = (j + 0.5 - y0) / (y1 - y0)
+        a = l0 + (l1 - l0) * f; b = r0 + (r1 - r0) * f
+        for (i = int(a + 0.5); i + 0.5 < b; i++) dot(i, j, c)
+    }
+}
+
+# A quad with upright left and right edges.
+function upright(x0, x1, t0, b0, t1, b1, c,    i, j, f, a, b) {
+    for (i = int(x0 + 0.5); i + 0.5 < x1; i++) {
+        f = (i + 0.5 - x0) / (x1 - x0)
+        a = t0 + (t1 - t0) * f; b = b0 + (b1 - b0) * f
+        for (j = int(a + 0.5); j + 0.5 < b; j++) dot(i, j, c)
+    }
+}
+
+# A block standing on the table. The camera sees its top, front and inner side.
+function box(x0, x1, z0, z1, h, ct, cf, cs,    l, r, y) {
+    if (x1 < 20) upright(sx(x1, z0), sx(x1, z1), sy(h, z0), sy(0, z0), sy(h, z1), sy(0, z1), cs)
+    if (x0 > 20) upright(sx(x0, z1), sx(x0, z0), sy(h, z1), sy(0, z1), sy(h, z0), sy(0, z0), cs)
+    flat(sy(h, z1), sy(h, z0), sx(x0, z1), sx(x1, z1), sx(x0, z0), sx(x1, z0), ct)
+    l = sx(x0, z0); r = sx(x1, z0); y = sy(h, z0)
+    flat(y, sy(0, z0), l, r, l, r, cf)
+}
+
+function brick(c, r,    ch, x0, z0, ct, cf, l, y) {
+    if (!((c, r) in kind)) return
+    ch = kind[c, r]
+    x0 = c * 5 + 0.4; z0 = row_z(r)
+    ct = top[ch]; cf = front[ch]
+    if ((c, r) in flash) { ct = white; cf = top[ch] }
+    box(x0, x0 + 4.2, z0, z0 + 2.8, 2, ct, cf, side[ch])
+    # A dark edge keeps neighbors apart.
+    l = sx(x0, z0); y = sy(2, z0)
+    flat(y, sy(0, z0), l, l + 1, l, l + 1, crack)
+    flat(sy(2, z0 + 2.8), y, sx(x0, z0 + 2.8), sx(x0, z0 + 2.8) + 1, l, l + 1, side[ch])
+    # Damaged armor shows cracks.
+    if ((ch == "S" && hp[c, r] < 2) || (ch == "G" && hp[c, r] < 3)) {
+        dot(int(sx(x0 + 1.4, z0)), int(sy(1.6, z0)), crack)
+        dot(int(sx(x0 + 2.2, z0)), int(sy(0.8, z0)), crack)
+        if (hp[c, r] < 2) dot(int(sx(x0 + 3.2, z0)), int(sy(1.6, z0)), crack)
+    }
+}
+
+# Everything that only changes when a brick does: far things first, and in each
+# row the outside before the middle, so that nearer blocks cover farther ones.
+function build(    i, r, c, N) {
+    N = VW * VH
+    for (i = 0; i < N; i++) scene[i] = fb[i] = back[i]
+    box(-1.6, 41.6, FZ, FZ + 1.5, 3, top["wall"], front["wall"], side["wall"])
+    box(-1.6, 0, 0, FZ, 2, top["wall"], front["wall"], side["wall"])
+    box(40, 41.6, 0, FZ, 2, top["wall"], front["wall"], side["wall"])
+    for (r = 1; r <= 6; r++)
+        for (c = 0; c < 4; c++) { brick(c, r); brick(7 - c, r) }
+    for (i = 0; i < N; i++) scene[i] = fb[i]
+    dirty = 0
+}
+
+# A lit sphere, or its shadow when flat.
+function ball(x, y, z,    i, j, cx, cy, r, dx, dy, c) {
+    r = 1.2 * scale(z)
+    cx = sx(x, z); cy = sy(y, z)
+    for (j = int(cy - r); j <= cy + r; j++)
+        for (i = int(cx - r); i <= cx + r; i++) {
+            dx = (i + 0.5 - cx) / r; dy = (j + 0.5 - cy) / r
+            if (dx * dx + dy * dy > 1) continue
+            c = dx + dy > 0.6 ? ball_dark : dx + dy > -0.4 ? ball_mid : white
+            dot(i, j, c)
+        }
+    dot(int(cx), int(cy), white)
+}
+
+function paint(    i, p, N, m, cx, cy, w) {
+    if (dirty) build()
+    N = VW * VH
+    for (i = 0; i < N; i++) fb[i] = scene[i]
+    # Twinkling stars.
+    if (!calm) for (i = 0; i < 3; i++) dot((int(t / 6) * 37 + i * 29) % VW, (int(t / 6) * 3 + i * 2) % int(VH / 10 + 1), star)
+
+    cx = sx(bx, bz); cy = sy(0, bz); w = 1.1 * scale(bz)
+    flat(cy - 1, cy + 1, cx - w, cx + w, cx - w, cx + w, shadow)
+    for (i = 5; i >= 1; i--)
+        if (i in trail_x) dot(int(sx(trail_x[i], trail_z[i])), int(sy(1.4, trail_z[i])), trail[i])
+
+    m = glow ? "hot" : "pad"
+    # A ball that has passed the paddle is drawn in front of it.
+    if (bz >= 2) ball(bx, 1.4, bz)
+    box(pad - HW, pad + HW, 0.8, 2.8, 2, top[m], front[m], side[m])
+    if (bz < 2) ball(bx, 1.4, bz)
+
+    for (p in life) dot(int(sx(qx[p], qz[p])), int(sy(qy[p], qz[p])), tint[p])
+}
+
+# Text laid over the middle of the picture.
+function label(row, s,    i, at) {
+    s = " " s " "
+    at = int((VW - length(s)) / 2)
+    for (i = 1; i <= length(s); i++) over_text[row * VW + at + i - 1] = substr(s, i, 1)
+}
+
+function draw(    i, j, c, a, b, key, ch, sgr, last, out, line, ox, next_i, hud) {
+    paint()
+    split("", over_text)
+    if (over == 1) { label(int(VR / 2) - 1, "G A M E   O V E R"); label(int(VR / 2) + 1, "final score " score) }
+    else if (over == 2) { label(int(VR / 2) - 1, "Y O U   W I N !"); label(int(VR / 2) + 1, "final score " score) }
+    else if (banner) { label(int(VR / 2), "LEVEL " level " - " names[level]); label(int(VR / 2) + 2, "space to launch") }
+    ox = (shake && !calm) ? (shake % 2 ? 1 : -1) : 0
+
+    hud = "BREAKOUT 3D  Score: " score "  Lives: " lives "  Level " level "/" nlevels "  " names[level]
+    if (color) hud = "\033[0;1;35m" hud "\033[0m"
+    out = testing ? hud "\n" : "\033[H" hud "\033[K"
+
+    for (j = 0; j < VR; j++) {
+        last = ""; next_i = -1
+        for (i = 0; i < VW; i++) {
+            c = j * VW + i
+            a = 2 * c - i + (i + ox < 0 || i + ox >= VW ? 0 : ox)
+            b = a + VW
+            a = fb[a]; b = fb[b]
+            if (c in over_text) { key = "T" over_text[c]; ch = over_text[c]; sgr = "0;1;97" }
+            else {
+                key = a " " b
+                if (!color) { ch = glyph[b] == " " ? glyph[a] : glyph[b]; sgr = "" }
+                else if (a == b) { ch = " "; sgr = "0;48;5;" ansi[a] }
+                else { ch = "▀"; sgr = "0;38;5;" ansi[a] ";48;5;" ansi[b] }
+            }
+            if (!testing) {
+                if (shown[c] == key) continue
+                shown[c] = key
+                if (i != next_i) out = out "\033[" (j + 2) ";" (left + i + 1) "H"
+                next_i = i + 1
+            }
+            if (color && sgr != last) { out = out "\033[" sgr "m"; last = sgr }
+            out = out ch
+        }
+        if (color) out = out "\033[0m"
+        if (testing) out = out "\n"
+    }
+
+    line = over == 1 ? "Game over! Press q to go back." : over == 2 ? "You win! Press q to go back." : \
+        "left/right or A/D move, space launch, m " (muted ? "unmute" : "mute") ", q quit"
+    if (testing) out = out line "\n"
+    else out = out "\033[" (VR + 2) ";1H" line "\033[K"
+    printf "%s", out
+    fflush()
+}
+'
+    restore
+    [ -z "$snd_dir" ] || rm -rf "$snd_dir"
+    snd_dir=''
     message=''
 }
 
