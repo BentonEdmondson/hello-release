@@ -1,6 +1,6 @@
 #!/bin/sh
 # The app.
-VERSION="v0.4.0"
+VERSION="v0.5.0"
 
 # Colors only on a capable terminal. NO_COLOR turns them off, CLICOLOR_FORCE on.
 tty=''
@@ -42,6 +42,77 @@ footer() {
     [ -n "$message" ] && printf '%s\n' "$message"
 }
 
+# Live motion, drawn by a background job while the app waits. It is on only when
+# someone is watching. HELLO_STILL turns it off, HELLO_MOTION on.
+anim_pid=''
+
+# moving <terminal rows needed>
+moving() {
+    [ -z "${HELLO_STILL:-}" ] || return 1
+    [ -z "${HELLO_MOTION:-}" ] || return 0
+    [ -n "$tty" ] && [ -t 0 ] || return 1
+    size=$(stty size 2>/dev/null)
+    size=${size:-0 0}
+    [ "${size% *}" -ge "$1" ] && [ "${size#* }" -ge 34 ]
+}
+
+# motion <menu|spin> <ASCII text> [row of the menu's bottom border]
+# A menu frame draws over the box, then puts the cursor back where typing happens.
+motion() {
+    exec env LC_ALL=C awk -v mode="$1" -v text="$2" -v bottom="${3:-0}" -v parent="$$" \
+        -v bold="$bold" -v dim="$dim" -v yellow="$yellow" -v magenta="$magenta" \
+        -v cyan="$cyan" -v reset="$reset" '
+# A border with a comet on it, head cells along. step is -1 to fly leftwards.
+function comet(head, step,    i, age, out) {
+    for (i = 0; i < 30; i++) {
+        age = ((head - i) * step + 60) % 30
+        if (age < 2) out = out reset bold yellow "━"
+        else if (age < 6) out = out reset magenta "━"
+        else out = out reset cyan "─"
+    }
+    return out reset
+}
+
+# The title, with a glint sweeping across it.
+function shine(f,    i, at, out) {
+    at = f % (length(text) + 12) - 2
+    for (i = 1; i <= length(text); i++)
+        out = out reset bold (i >= at && i < at + 3 ? yellow : magenta) substr(text, i, 1)
+    return out reset
+}
+
+BEGIN {
+    esc = sprintf("%c", 27)
+    split("⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏", spinner, " ")
+    for (f = 0; ; f++) {
+        if (mode == "spin")
+            printf "\r%s%s%s %s%s%s", magenta, spinner[f % 10 + 1], reset, dim, text, reset
+        else
+            printf "%s7%s[1;2H%s%s[2;4H%s%s[%d;2H%s%s8", esc, esc, comet(f % 30, 1), \
+                esc, shine(f), esc, bottom, comet(29 - f % 30, -1), esc
+        fflush()
+        # Stop if the app is gone.
+        if (system("sleep 0.1; kill -0 " parent " 2>/dev/null")) exit
+    }
+}'
+}
+
+# animate <menu items> <title>: brings the menu on screen to life.
+animate() {
+    moving $(($1 + 7)) || return 0
+    motion menu "$2" $(($1 + 4)) &
+    anim_pid=$!
+}
+
+# Ends any motion, and waits so that nothing is drawn after this.
+still() {
+    [ -n "$anim_pid" ] || return 0
+    # KILL, because a TERM sent just after the job starts can be lost.
+    kill -9 "$anim_pid" 2>/dev/null
+    wait "$anim_pid" 2>/dev/null
+    anim_pid=''
+}
+
 # Redraws the main menu.
 draw() {
     header "hello $VERSION"
@@ -71,7 +142,9 @@ games_menu() {
         item "$red" b 'Back'
         footer
         prompt '❯'
+        animate 6 'games'
         read -r choice || exit 0
+        still
         case "$choice" in
             1) play snake ;;
             2) play invaders ;;
@@ -95,6 +168,7 @@ restore() {
 # Where Hacker News downloads go while they are being read.
 hn_dir=''
 cleanup() {
+    still
     restore
     [ -z "$hn_dir" ] || rm -rf "$hn_dir"
 }
@@ -544,23 +618,45 @@ function body(html,    paragraphs, words, np, nw, p, w, line, lines) {
 
 # Downloads the top 5 posts and the first comments of each, all at once per step.
 hn_load() {
-    printf '%s\n' "${dim}Loading Hacker News...$reset"
+    if moving 1; then
+        motion spin 'Loading Hacker News...' &
+        anim_pid=$!
+    else
+        printf '%s\n' "${dim}Loading Hacker News...$reset"
+    fi
+    hn_fetch
+    loaded=$?
+    if [ -n "$anim_pid" ]; then
+        still
+        echo
+    fi
+    return "$loaded"
+}
+
+hn_fetch() {
     [ -z "$hn_dir" ] || rm -rf "$hn_dir"
     hn_dir=$(mktemp -d) || return 1
     hn_get top topstories.json || return 1
     hn_ids=$(tr -cs '0-9' '\n' <"$hn_dir/top" | grep . | head -n 5)
     [ -n "$hn_ids" ] || return 1
+    pids=''
     for id in $hn_ids; do
         hn_get "$id" "item/$id.json" &
+        pids="$pids $!"
     done
-    wait
+    # Not a bare wait, which would also wait for the spinner.
+    # shellcheck disable=SC2086 # one word per process
+    wait $pids
+    pids=''
     # A few spares, since deleted comments are skipped.
     for id in $hn_ids; do
         for kid in $(hn_parse kids "$hn_dir/$id" | head -n 10); do
             hn_get "$kid" "item/$kid.json" &
+            pids="$pids $!"
         done
     done
-    wait
+    # shellcheck disable=SC2086
+    [ -z "$pids" ] || wait $pids
 }
 
 # hn_post <id>: one post and its top 5 comments.
@@ -911,7 +1007,9 @@ while :; do
     echo
     draw
     prompt '❯'
+    animate 6 "hello $VERSION"
     read -r choice || exit 0
+    still
     case "$choice" in
         1)
             prompt 'Your name:'

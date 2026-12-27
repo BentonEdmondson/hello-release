@@ -2,7 +2,7 @@
 # Runs all checks. Usage: sh test.sh
 set -eu
 cd "$(dirname "$0")"
-unset NO_COLOR CLICOLOR_FORCE
+unset NO_COLOR CLICOLOR_FORCE HELLO_STILL HELLO_MOTION
 
 shellcheck hello.sh run.sh test.sh
 version=$(sed -n 's/^VERSION="\(.*\)"$/\1/p' hello.sh)
@@ -134,6 +134,38 @@ absent() {
 absent '4\nb\nq\n' 'Post number 16'
 absent '4\n1\nb\nq\n' 'Comment 107'
 absent '4\n1\nb\nq\n' "$(printf '\033')"
+unset HELLO_HN_API
+
+# Live motion. Input arrives late, so that there is time to draw some frames.
+# motion <yes|no> <text> <input> <env assignment>...
+motion() {
+    want=$1 text=$2 input=$3
+    shift 3
+    got=no
+    # shellcheck disable=SC2059 # the input contains \n escapes
+    case "$( (sleep 1; printf "$input") | env "$@" sh hello.sh)" in *"$text"*) got=yes ;; esac
+    [ "$got" = "$want" ] || { echo "FAIL: '$text' shown=$got, expected $want with $*"; exit 1; }
+    echo "ok: '$text' shown=$want with $1"
+}
+motion yes '━' 'q\n' HELLO_MOTION=1
+motion yes "$(printf '\0337\033[1;2H')" 'q\n' HELLO_MOTION=1
+motion yes "$(printf '\033[10;2H')" 'q\n' HELLO_MOTION=1
+motion yes 'Bye!' 'q\n' HELLO_MOTION=1
+motion yes 'Tunnel run' '3\nb\nq\n' HELLO_MOTION=1
+# Typed-ahead input stops each animation just as it starts, which must not hang.
+many=$(awk 'BEGIN { for (i = 0; i < 200; i++) printf "2\\n" }')
+motion yes 'Bye!' "${many}q\n" HELLO_MOTION=1
+motion no '━' 'q\n' HELLO_MOTION=1 HELLO_STILL=1
+motion no '━' 'q\n' TERM=xterm
+
+# The spinner, with downloads slow enough to watch. It must not stop the load.
+mkdir "$api/bin"
+printf '#!/bin/sh\nsleep 0.5\nexec %s "$@"\n' "$(command -v curl)" >"$api/bin/curl"
+chmod +x "$api/bin/curl"
+export HELLO_HN_API="file://$api"
+motion yes '⠙ Loading Hacker News...' '4\nb\nq\n' HELLO_MOTION=1 PATH="$api/bin:$PATH"
+motion yes 'Post number 15' '4\nb\nq\n' HELLO_MOTION=1 PATH="$api/bin:$PATH"
+motion no '⠙' '4\nb\nq\n' HELLO_STILL=1 PATH="$api/bin:$PATH"
 unset HELLO_HN_API
 
 # color <yes|no> <env assignment>...
