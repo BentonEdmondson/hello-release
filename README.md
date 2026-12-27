@@ -9,6 +9,9 @@ Linux on x86-64 and ARM64 gets a ready-made program. Other systems, including
 macOS, build it on each run, which needs [Rust](https://rustup.rs) 1.89 or newer.
 To keep the screen still, end the command with `| HELLO_STILL=1 sh`.
 
+Solve for x (choice 7) takes a linear or quadratic equation, such as
+`5x - 1 = 14`, and answers `x = 3`.
+
 Pittsburgh in 3D (choice 6) is watched in a web browser: thousands of starlings
 dodge falcons over the Point, with traffic on the bridges. The app simulates and
 draws everything itself, and serves the pictures to this computer only, until you

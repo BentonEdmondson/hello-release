@@ -11,6 +11,7 @@ mod json;
 mod motion;
 mod oldos;
 mod rng;
+mod solve;
 mod term;
 mod tmp;
 mod ui;

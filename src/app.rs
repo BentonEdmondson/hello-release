@@ -5,6 +5,7 @@ use crate::city;
 use crate::games::{self, Kind};
 use crate::hn;
 use crate::oldos;
+use crate::solve;
 use crate::term::{Colors, Result, Term};
 use crate::ui::{self, Item};
 
@@ -20,6 +21,7 @@ pub fn run(term: &Term) -> Result {
         Item { color: cyan, key: '4', label: "Hacker News" },
         Item { color: green, key: '5', label: "Old OS translator" },
         Item { color: yellow, key: '6', label: "Pittsburgh in 3D" },
+        Item { color: cyan, key: '7', label: "Solve for x" },
         Item { color: red, key: 'q', label: "Quit" },
     ];
     let mut message = String::new();
@@ -42,6 +44,10 @@ pub fn run(term: &Term) -> Result {
                 message.clear();
             }
             "6" => message = city::show(term)?,
+            "7" => {
+                solve::menu(term)?;
+                message.clear();
+            }
             "q" | "Q" => return term.line(&format!("{dim}Bye!{reset}")),
             choice => message = ui::unknown(term.colors, choice),
         }

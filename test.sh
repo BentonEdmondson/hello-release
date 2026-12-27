@@ -143,6 +143,13 @@ expect '5\nchmod 750 a\nb\nq\n' '(O:RWED,G:RE,W) a'
 expect '5\ncd ..\nb\nq\n' 'Paths are shown as typed'
 expect '5\n\nb\nq\n' 'Bye!'
 
+# Solve for x.
+expect 'q\n' 'Solve for x'
+expect '7\n5x - 1 = 14\nb\nq\n' 'x = 3'
+expect '7\nx^2 - 5x + 6 = 0\nb\nq\n' 'x = 2 or x = 3'
+expect '7\nhello\nb\nq\n' 'An equation needs one = sign.'
+expect '7\n\nb\nq\n' 'Bye!'
+
 # Pittsburgh in 3D, served to a web browser.
 expect 'q\n' 'Pittsburgh in 3D'
 expect '6\n\nq\n' 'Pittsburgh in 3D is live at:'
@@ -269,7 +276,7 @@ motion() {
 }
 motion yes '━' 'q\n' HELLO_MOTION=1
 motion yes "$(printf '\0337\033[1;2H')" 'q\n' HELLO_MOTION=1
-motion yes "$(printf '\033[11;2H')" 'q\n' HELLO_MOTION=1
+motion yes "$(printf '\033[12;2H')" 'q\n' HELLO_MOTION=1
 motion yes 'Bye!' 'q\n' HELLO_MOTION=1
 motion yes 'Tunnel run' '3\nb\nq\n' HELLO_MOTION=1
 # Typed-ahead input stops each animation just as it starts, which must not hang.
