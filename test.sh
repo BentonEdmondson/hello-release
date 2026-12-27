@@ -224,3 +224,7 @@ color() {
 color no TERM=xterm
 color yes CLICOLOR_FORCE=1
 color no CLICOLOR_FORCE=1 NO_COLOR=1
+
+# The first comment on an issue describes the planned change, not only a fixed phrase.
+grep -q 'never post that phrase alone' CLAUDE.md || { echo 'FAIL: CLAUDE.md does not ask for a summary comment'; exit 1; }
+echo 'ok: the first issue comment has a summary'
