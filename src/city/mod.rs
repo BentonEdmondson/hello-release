@@ -10,6 +10,7 @@ mod traffic;
 mod world;
 
 use std::env;
+use std::net::{IpAddr, Ipv4Addr};
 use std::process::{Command, Stdio};
 use std::thread;
 
@@ -20,7 +21,13 @@ use server::Server;
 pub fn show(term: &Term) -> Result<String> {
     let Colors { bold, dim, red, yellow, cyan, reset, .. } = term.colors;
     let port = term::var("HELLO_PORT").and_then(|port| port.parse().ok()).unwrap_or(0);
-    let server = match Server::start(port) {
+    // A mistyped address must not end up open to every computer.
+    let host = match term::var("HELLO_HOST").map(|host| host.parse::<IpAddr>()) {
+        None => Ipv4Addr::UNSPECIFIED.into(),
+        Some(Ok(host)) => host,
+        Some(Err(_)) => return Ok(format!("{red}HELLO_HOST must be an IP address.{reset}")),
+    };
+    let server = match Server::start(host, port) {
         Ok(server) => server,
         Err(error) => return Ok(format!("{red}Could not start the 3D view: {error}{reset}")),
     };
@@ -30,7 +37,17 @@ pub fn show(term: &Term) -> Result<String> {
     term.line(&format!(
         "{bold}{yellow}Pittsburgh in 3D is live at:{reset}\n\n  {cyan}{url}{reset}\n"
     ))?;
-    term.line(&format!("{dim}Open it in a web browser on this computer.{reset}"))?;
+    if let Some(other) = server.network_url() {
+        term.line(&format!("From another computer:\n\n  {cyan}{other}{reset}\n"))?;
+    }
+    term.line(&format!(
+        "{dim}{}{reset}",
+        if server.private() {
+            "Open it in a web browser on this computer."
+        } else {
+            "Anyone who can reach this computer and has the link can watch and control it."
+        }
+    ))?;
     open_browser(term, &url);
     term.prompt("Press Enter to stop and go back.")?;
     term.read_line()?;

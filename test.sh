@@ -2,7 +2,7 @@
 # Runs all checks. Usage: sh test.sh
 set -eu
 cd "$(dirname "$0")"
-unset NO_COLOR CLICOLOR_FORCE HELLO_STILL HELLO_MOTION HELLO_BROWSER HELLO_PORT
+unset NO_COLOR CLICOLOR_FORCE HELLO_STILL HELLO_MOTION HELLO_BROWSER HELLO_PORT HELLO_HOST
 
 shellcheck run.sh release.sh test.sh
 cargo fmt --check
@@ -209,11 +209,36 @@ check 'pause holds everything still' cmp -s "$web/frame" "$web/later"
 status 404 "${url%/*/}/"
 status 404 "${url%/*/}/00000000000000000000000000000000/"
 status 404 -H 'Host: example.com' "$url"
+# It listens on every interface: 127.0.0.2 is another of this computer's addresses.
+other=$(echo "$url" | sed 's/127\.0\.0\.1/127.0.0.2/')
+status 200 "$other"
+status 200 -H "Host: $(uname -n):8000" "$url"
 printf '\nq\n' >&3
 exec 3>&-
 check 'the app ends normally' wait "$app"
 status 000 "$url"
+
+# HELLO_HOST chooses the one address to listen on.
+rm "$web/opened"
+HELLO_HOST=127.0.0.1 HELLO_BROWSER="$web/browser" "$hello" <"$web/keys" >"$web/out" &
+app=$!
+exec 3>"$web/keys"
+printf '6\n' >&3
+tries=0
+until [ -s "$web/opened" ]; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 100 ] || { echo 'FAIL: no browser was opened'; exit 1; }
+    sleep 0.1
+done
+url=$(cat "$web/opened")
+status 200 "$url"
+status 000 "$(echo "$url" | sed 's/127\.0\.0\.1/127.0.0.2/')"
+check 'it says who can watch' grep -q 'web browser on this computer' "$web/out"
+printf '\nq\n' >&3
+exec 3>&-
+check 'the app ends normally' wait "$app"
 rm -rf "$web"
+HELLO_HOST=nowhere expect '6\nq\n' 'HELLO_HOST must be an IP address.'
 
 # Hacker News, read from fixture files instead of the network.
 api=$(mktemp -d)

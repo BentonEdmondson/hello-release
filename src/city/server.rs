@@ -1,10 +1,11 @@
-//! A very small web server, for this computer only. It hands out one page, the
-//! pictures that the page shows, and takes the page's controls. Every address
-//! starts with a secret, so that other web sites cannot use it.
+//! A very small web server. It hands out one page, the pictures that the page
+//! shows, and takes the page's controls. Every address starts with a secret, so
+//! that only those who have been given it can use it.
 
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -22,6 +23,8 @@ const CONNECTIONS: usize = 16;
 
 struct Shared {
     token: String,
+    /// This computer's name, in lower case.
+    name: Option<String>,
     fixed: Vec<Tri>,
     world: Mutex<World>,
     seen: Mutex<Option<Instant>>,
@@ -39,6 +42,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// Serves until dropped.
 pub struct Server {
     shared: Arc<Shared>,
+    host: IpAddr,
+    /// Where this computer reaches the server.
     address: SocketAddr,
     running: Vec<JoinHandle<()>>,
 }
@@ -49,14 +54,41 @@ fn secret() -> io::Result<String> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// This computer's name, in lower case.
+fn own_name() -> Option<String> {
+    let name = fs::read_to_string("/proc/sys/kernel/hostname").ok().or_else(|| {
+        let output = Command::new("hostname").output().ok()?;
+        String::from_utf8(output.stdout).ok()
+    })?;
+    Some(name.trim().to_ascii_lowercase()).filter(|name| !name.is_empty())
+}
+
+/// The address that this computer sends from, which other computers can
+/// usually reach it at. Nothing is sent to find it.
+fn outward() -> Option<IpAddr> {
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    // An address set aside for documentation: only the route to it matters.
+    socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
+    let ip = socket.local_addr().ok()?.ip();
+    (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip)
+}
+
 impl Server {
-    /// Listens on this computer's own address. Port 0 means any free one.
-    pub fn start(port: u16) -> io::Result<Self> {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
-        let address = listener.local_addr()?;
+    /// Listens on `host`, where an unspecified address means every interface.
+    /// Port 0 means any free one.
+    pub fn start(host: IpAddr, port: u16) -> io::Result<Self> {
+        let listener = TcpListener::bind((host, port))?;
+        let mut address = listener.local_addr()?;
+        if host.is_unspecified() {
+            address.set_ip(match host {
+                IpAddr::V4(_) => Ipv4Addr::LOCALHOST.into(),
+                IpAddr::V6(_) => Ipv6Addr::LOCALHOST.into(),
+            });
+        }
         let (fixed, lanes) = scene::build();
         let shared = Arc::new(Shared {
             token: secret()?,
+            name: own_name(),
             fixed,
             world: Mutex::new(World::new(lanes)),
             seen: Mutex::new(None),
@@ -73,11 +105,28 @@ impl Server {
             let shared = Arc::clone(&shared);
             thread::spawn(move || accept(&listener, &shared))
         };
-        Ok(Self { shared, address, running: vec![simulation, door] })
+        Ok(Self { shared, host, address, running: vec![simulation, door] })
     }
 
+    /// The address to open on this computer.
     pub fn url(&self) -> String {
-        format!("http://{}/{}/", self.address, self.shared.token)
+        self.link(self.address)
+    }
+
+    /// Whether no other computer can connect.
+    pub fn private(&self) -> bool {
+        self.host.is_loopback()
+    }
+
+    /// The address to open on another computer, when listening on every
+    /// interface and there is a network.
+    pub fn network_url(&self) -> Option<String> {
+        let ip = outward().filter(|_| self.host.is_unspecified())?;
+        Some(self.link(SocketAddr::new(ip, self.address.port())))
+    }
+
+    fn link(&self, address: SocketAddr) -> String {
+        format!("http://{address}/{}/", self.shared.token)
     }
 }
 
@@ -145,15 +194,29 @@ fn read_head(stream: &mut TcpStream) -> io::Result<String> {
     Ok(String::from_utf8_lossy(&head).into_owned())
 }
 
-/// Whether the request was made to this computer by its own name. A web site
-/// that points its own name here is turned away.
-fn local(head: &str) -> bool {
+/// Whether the request was made to an IP address, to `localhost`, or to this
+/// computer by its own name. A web site that points its own name here is turned
+/// away.
+fn addressed_here(head: &str, own: Option<&str>) -> bool {
     head.lines().any(|line| {
-        line.split_once(':').is_some_and(|(name, value)| {
-            let host = value.trim().rsplit_once(':').map_or(value.trim(), |(host, _)| host);
-            name.eq_ignore_ascii_case("host") && (host == "127.0.0.1" || host == "localhost")
+        line.split_once(':').is_some_and(|(field, value)| {
+            field.eq_ignore_ascii_case("host") && known(value.trim(), own)
         })
     })
+}
+
+/// Whether `value`, with or without a port, is a way to name this computer.
+fn known(value: &str, own: Option<&str>) -> bool {
+    let bare = value.trim_start_matches('[').trim_end_matches(']');
+    if value.parse::<SocketAddr>().is_ok() || bare.parse::<IpAddr>().is_ok() {
+        return true;
+    }
+    let host = value.rsplit_once(':').map_or(value, |(host, _)| host).to_ascii_lowercase();
+    host == "localhost"
+        || own.is_some_and(|own| {
+            let short = own.split('.').next().unwrap_or(own);
+            host == own || host == short || host.strip_suffix(".local") == Some(short)
+        })
 }
 
 fn respond(
@@ -224,7 +287,7 @@ fn serve(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
     let page = path
         .strip_prefix('/')
         .and_then(|path| path.strip_prefix(shared.token.as_str()))
-        .filter(|_| local(&head));
+        .filter(|_| addressed_here(&head, shared.name.as_deref()));
     match (method, page) {
         ("GET", Some("/")) => {
             respond(&mut stream, "200 OK", "text/html; charset=utf-8", "", PAGE.as_bytes())
@@ -267,11 +330,20 @@ mod tests {
     }
 
     #[test]
-    fn only_this_computer_by_name_is_answered() {
-        assert!(local("GET / HTTP/1.1\r\nHost: 127.0.0.1:8000\r\n\r\n"));
-        assert!(local("GET / HTTP/1.1\r\nhost: localhost\r\n\r\n"));
-        assert!(!local("GET / HTTP/1.1\r\nHost: evil.example:8000\r\n\r\n"));
-        assert!(!local("GET / HTTP/1.1\r\n\r\n"));
+    fn only_this_computer_by_name_or_address_is_answered() {
+        let asked = |host: &str| {
+            addressed_here(&format!("GET / HTTP/1.1\r\nhost: {host}\r\n\r\n"), Some("box.lan"))
+        };
+        for host in ["127.0.0.1:8000", "192.168.64.3:8000", "10.0.0.2", "[::1]:8000", "[fd00::2]"] {
+            assert!(asked(host), "{host}");
+        }
+        for host in ["localhost", "box.lan:8000", "BOX:8000", "box.local"] {
+            assert!(asked(host), "{host}");
+        }
+        for host in ["evil.example:8000", "box.evil.example", "127.0.0.1.evil.example", ""] {
+            assert!(!asked(host), "{host}");
+        }
+        assert!(!addressed_here("GET / HTTP/1.1\r\n\r\n", None));
     }
 
     #[test]
