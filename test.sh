@@ -153,7 +153,10 @@ expect '7\n\nb\nq\n' 'Bye!'
 # Pittsburgh in 3D, served to a web browser.
 expect 'q\n' 'Pittsburgh in 3D'
 expect '6\n\nq\n' 'Pittsburgh in 3D is live at:'
-expect '6\n\nq\n' 'http://127.0.0.1:'
+# The address shown uses this computer's name.
+name=$(uname -n | tr '[:upper:]' '[:lower:]')
+expect '6\n\nq\n' "http://$name:"
+HELLO_HOST=127.0.0.1 expect '6\n\nq\n' 'http://127.0.0.1:'
 expect '6\n\nq\n' 'Bye!'
 
 web=$(mktemp -d)
@@ -192,7 +195,10 @@ status() {
     [ "$got" = "$want" ] || { echo "FAIL: status $got, expected $want for $*"; exit 1; }
     echo "ok: status $want"
 }
-check 'the browser gets the address on screen' grep -qF "$url" "$web/out"
+# The browser here gets the loopback address; the screen names this computer.
+shown=$(echo "$url" | sed "s/127\.0\.0\.1/$name/")
+check 'the screen names this computer' grep -qF "$shown" "$web/out"
+check 'the screen shows no IP address' [ "$(grep -cE 'http://([0-9]+\.){3}[0-9]+' "$web/out")" = 0 ]
 get "$url" >"$web/page"
 check 'the page is served' grep -q '<title>Pittsburgh in 3D</title>' "$web/page"
 get "${url}frame?w=320&h=180&hour=night" >"$web/frame"
@@ -231,6 +237,7 @@ until [ -s "$web/opened" ]; do
     sleep 0.1
 done
 url=$(cat "$web/opened")
+check 'the chosen address is shown' grep -qF "$url" "$web/out"
 status 200 "$url"
 status 000 "$(echo "$url" | sed 's/127\.0\.0\.1/127.0.0.2/')"
 check 'it says who can watch' grep -q 'web browser on this computer' "$web/out"

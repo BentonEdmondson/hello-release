@@ -4,7 +4,7 @@
 
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -63,16 +63,6 @@ fn own_name() -> Option<String> {
     Some(name.trim().to_ascii_lowercase()).filter(|name| !name.is_empty())
 }
 
-/// The address that this computer sends from, which other computers can
-/// usually reach it at. Nothing is sent to find it.
-fn outward() -> Option<IpAddr> {
-    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
-    // An address set aside for documentation: only the route to it matters.
-    socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
-    let ip = socket.local_addr().ok()?.ip();
-    (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip)
-}
-
 impl Server {
     /// Listens on `host`, where an unspecified address means every interface.
     /// Port 0 means any free one.
@@ -108,9 +98,21 @@ impl Server {
         Ok(Self { shared, host, address, running: vec![simulation, door] })
     }
 
-    /// The address to open on this computer.
+    /// The address to show. When listening on every interface, it uses this
+    /// computer's name, so that it can be opened from other computers too.
     pub fn url(&self) -> String {
-        self.link(self.address)
+        match &self.shared.name {
+            Some(name) if self.host.is_unspecified() => {
+                self.link(&format!("{name}:{}", self.address.port()))
+            }
+            _ => self.local_url(),
+        }
+    }
+
+    /// The address to open on this computer, which works even if its name
+    /// leads nowhere.
+    pub fn local_url(&self) -> String {
+        self.link(&self.address.to_string())
     }
 
     /// Whether no other computer can connect.
@@ -118,15 +120,8 @@ impl Server {
         self.host.is_loopback()
     }
 
-    /// The address to open on another computer, when listening on every
-    /// interface and there is a network.
-    pub fn network_url(&self) -> Option<String> {
-        let ip = outward().filter(|_| self.host.is_unspecified())?;
-        Some(self.link(SocketAddr::new(ip, self.address.port())))
-    }
-
-    fn link(&self, address: SocketAddr) -> String {
-        format!("http://{address}/{}/", self.shared.token)
+    fn link(&self, authority: &str) -> String {
+        format!("http://{authority}/{}/", self.shared.token)
     }
 }
 

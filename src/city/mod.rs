@@ -37,9 +37,6 @@ pub fn show(term: &Term) -> Result<String> {
     term.line(&format!(
         "{bold}{yellow}Pittsburgh in 3D is live at:{reset}\n\n  {cyan}{url}{reset}\n"
     ))?;
-    if let Some(other) = server.network_url() {
-        term.line(&format!("From another computer:\n\n  {cyan}{other}{reset}\n"))?;
-    }
     term.line(&format!(
         "{dim}{}{reset}",
         if server.private() {
@@ -48,7 +45,7 @@ pub fn show(term: &Term) -> Result<String> {
             "Anyone who can reach this computer and has the link can watch and control it."
         }
     ))?;
-    open_browser(term, &url);
+    open_browser(term, &server.local_url());
     term.prompt("Press Enter to stop and go back.")?;
     term.read_line()?;
     Ok(String::new())
